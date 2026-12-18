@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { createStremioRouter } from "./src/addon/stremio.ts";
+import { createCinejoyRouter } from "./src/cinejoy/stremio.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,9 +14,15 @@ export async function createApp() {
   app.set("trust proxy", true);
 
   app.get("/api/health", (_req, res) => {
-    res.json({ ok: true, service: "7shows-stremio-addon", timestamp: new Date().toISOString() });
+    res.json({
+      ok: true,
+      service: "cinejoy-and-7shows-stremio-addons",
+      addons: ["cinejoy", "7shows"],
+      timestamp: new Date().toISOString(),
+    });
   });
 
+  app.use("/cinejoy", createCinejoyRouter());
   app.use(createStremioRouter());
 
   const isProd = process.env.NODE_ENV === "production";
@@ -42,7 +49,7 @@ if (!process.env.VERCEL) {
   const port = Number.parseInt(process.env.PORT || "3000", 10) || 3000;
   createApp().then((app) => {
     app.listen(port, "0.0.0.0", () => {
-      console.log(`7Shows Stremio Addon running on http://0.0.0.0:${port}`);
+      console.log(`Stremio Addons running on http://0.0.0.0:${port}`);
     });
   });
 }
