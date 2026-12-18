@@ -85,17 +85,18 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
     {
       resource: "Streams",
       path: "/stream/:type/:id.json",
-      purpose: "Direct CDN MKV/MP4 files, Adaptive HLS with subtitles, Web fallback",
+      purpose: "VidQueen HLS proxy, Direct CDN MKV/MP4, Cinezo DASH, and Web fallback",
     },
     {
-      resource: "HLS Proxy",
-      path: "/proxy/hls?u=...",
-      purpose: "Allowlisted Referer-signed playlist and VTT subtitle relay",
+      resource: "Media Proxy",
+      path: "/proxy/hls/master.m3u8 · /proxy/dash/manifest.mpd",
+      purpose: "Allowlisted Referer-signed HLS/DASH segment and VTT subtitle relay",
     },
   ];
 
   return (
     <div className="space-y-8">
+      {/* Primary Install & Connection Surface */}
       <section className="rounded-lg border border-slate-200 bg-white p-6">
         <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
           <div className="max-w-2xl space-y-2">
@@ -142,6 +143,7 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
           </div>
         </div>
 
+        {/* Manifest URL Copy Row */}
         <div className="mt-6 flex flex-col gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 flex-1">
             <div className="text-xs font-medium text-slate-500">Addon Manifest URL</div>
@@ -179,6 +181,7 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
         </div>
       </section>
 
+      {/* Protocol Summary Row */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-lg border border-slate-200 bg-white p-4">
           <div className="text-xs text-slate-500">Catalogs Exposed</div>
@@ -198,8 +201,8 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-4">
           <div className="text-xs text-slate-500">Stream Lanes</div>
-          <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">3</div>
-          <div className="mt-1 text-xs text-slate-500">HLS · Direct MKV · Web</div>
+          <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">4</div>
+          <div className="mt-1 text-xs text-slate-500">HLS · Direct · DASH · Web</div>
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-4">
           <div className="text-xs text-slate-500">Upstream Latency</div>
@@ -210,6 +213,7 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
         </div>
       </section>
 
+      {/* Endpoint Matrix Table */}
       <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <div>

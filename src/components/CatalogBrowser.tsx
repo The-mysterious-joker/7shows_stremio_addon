@@ -200,62 +200,115 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({ onSelectMeta }) 
           </form>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
-          <div className="flex items-center gap-3">
-            <label htmlFor="genre-select" className="text-xs font-medium text-slate-600">
-              Genre
-            </label>
-            <select
-              id="genre-select"
-              value={genre}
-              disabled={Boolean(activeSearch)}
-              onChange={(e) => {
-                setGenre(e.target.value);
-                setSkip(0);
-              }}
-              className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 disabled:opacity-50"
-            >
-              <option value="">All Genres</option>
-              {genres.map((g) => (
-                <option key={g} value={g}>
-                  {g}
-                </option>
-              ))}
-            </select>
-            {activeSearch ? (
+        <div className="space-y-3 border-t border-slate-100 pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <label htmlFor="genre-select" className="text-xs font-medium text-slate-600">
+                Genre ({genres.length})
+              </label>
+              <select
+                id="genre-select"
+                value={genre}
+                disabled={Boolean(activeSearch)}
+                onChange={(e) => {
+                  setGenre(e.target.value);
+                  setSkip(0);
+                }}
+                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 disabled:opacity-50"
+              >
+                <option value="">All Genres ({genres.length})</option>
+                {genres.map((g) => (
+                  <option key={g} value={g}>
+                    {g}
+                  </option>
+                ))}
+              </select>
+              {genre && !activeSearch ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGenre("");
+                    setSkip(0);
+                  }}
+                  className="text-xs font-medium text-rose-600 hover:text-rose-700"
+                >
+                  Reset genre
+                </button>
+              ) : null}
+              {activeSearch ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchInput("");
+                    setActiveSearch("");
+                  }}
+                  className="text-xs font-medium text-rose-600 hover:text-rose-700"
+                >
+                  Clear search
+                </button>
+              ) : null}
+            </div>
+
+            <div className="flex items-center gap-2 text-xs text-slate-500">
+              <span className="font-mono">
+                {items.length} titles · page {Math.floor(skip / 20) + 1}
+              </span>
               <button
                 type="button"
-                onClick={() => {
-                  setSearchInput("");
-                  setActiveSearch("");
-                }}
-                className="text-xs font-medium text-rose-600 hover:text-rose-700"
+                disabled={skip === 0 || Boolean(activeSearch) || loading}
+                onClick={() => setSkip((s) => Math.max(0, s - 20))}
+                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
               >
-                Clear search
+                Prev
               </button>
-            ) : null}
+              <button
+                type="button"
+                disabled={items.length < 20 || Boolean(activeSearch) || loading}
+                onClick={() => setSkip((s) => s + 20)}
+                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-slate-500">
-            <span className="font-mono">
-              {items.length} titles · page {Math.floor(skip / 20) + 1}
-            </span>
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
             <button
               type="button"
-              disabled={skip === 0 || Boolean(activeSearch) || loading}
-              onClick={() => setSkip((s) => Math.max(0, s - 20))}
-              className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              disabled={Boolean(activeSearch)}
+              onClick={() => {
+                setGenre("");
+                setSkip(0);
+              }}
+              className={`rounded px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                genre === "" && !activeSearch
+                  ? "bg-slate-900 text-white"
+                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+              } disabled:opacity-40`}
             >
-              Prev
+              All
             </button>
-            <button
-              type="button"
-              disabled={items.length < 20 || Boolean(activeSearch) || loading}
-              onClick={() => setSkip((s) => s + 20)}
-              className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-            >
-              Next
-            </button>
+            {genres.map((g) => {
+              const active = genre === g && !activeSearch;
+              return (
+                <button
+                  key={g}
+                  type="button"
+                  disabled={Boolean(activeSearch)}
+                  onClick={() => {
+                    setGenre(g);
+                    setSkip(0);
+                  }}
+                  className={`rounded px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                    active
+                      ? "bg-rose-600 text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  } disabled:opacity-40`}
+                >
+                  {g}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

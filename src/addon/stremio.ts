@@ -19,12 +19,13 @@ export function getRequestOrigin(req: Request): string {
   const fwdHost = (req.headers["x-forwarded-host"] as string)?.split(",")[0]?.trim();
   const host = fwdHost || req.get("host");
   if (host) {
-    const fwdProto = (req.headers["x-forwarded-proto"] as string)?.split(",")[0]?.trim();
     const isLocal =
       host.startsWith("localhost") ||
       host.startsWith("127.0.0.1") ||
       host.startsWith("[::1]");
-    const proto = fwdProto || (isLocal ? "http" : req.protocol || "https");
+    const fwdProto = (req.headers["x-forwarded-proto"] as string)?.split(",")[0]?.trim();
+    // Always enforce HTTPS on non-local public hosts so Android/iOS/Stremio Web never block streams as cleartext HTTP
+    const proto = isLocal ? fwdProto || "http" : "https";
     return `${proto}://${host}`;
   }
 
@@ -36,12 +37,34 @@ export function getRequestOrigin(req: Request): string {
 }
 
 export function buildManifest(origin: string): StremioManifest {
+  const buildMovieExtras = (includeSearch: boolean) => [
+    {
+      name: "genre",
+      isRequired: false,
+      options: MOVIE_GENRES,
+      optionsLimit: 1,
+    },
+    { name: "skip", isRequired: false },
+    ...(includeSearch ? [{ name: "search", isRequired: false }] : []),
+  ];
+
+  const buildSeriesExtras = (includeSearch: boolean) => [
+    {
+      name: "genre",
+      isRequired: false,
+      options: SERIES_GENRES,
+      optionsLimit: 1,
+    },
+    { name: "skip", isRequired: false },
+    ...(includeSearch ? [{ name: "search", isRequired: false }] : []),
+  ];
+
   return {
     id: "com.7shows.stremio.addon",
-    version: "1.1.0",
+    version: "1.2.0",
     name: "7Shows",
     description:
-      "Movies & TV series catalogs, posters, episode metadata, expanded genres, and multi-server HLS/DASH/Direct playback from 7shows.st.",
+      "Movies & TV series catalogs, posters, episode metadata, 25+ movie genres & 21+ series genres, and multi-server HLS/DASH/Direct playback from 7shows.st.",
     logo: `${origin}/logo.svg`,
     resources: [
       "catalog",
@@ -63,75 +86,49 @@ export function buildManifest(origin: string): StremioManifest {
         type: "movie",
         id: "7shows-trending-movies",
         name: "7Shows Trending",
-        extra: [
-          { name: "genre", options: MOVIE_GENRES },
-          { name: "skip" },
-          { name: "search" },
-        ],
+        extra: buildMovieExtras(true),
       },
       {
         type: "movie",
         id: "7shows-popular-movies",
         name: "7Shows Popular",
-        extra: [
-          { name: "genre", options: MOVIE_GENRES },
-          { name: "skip" },
-        ],
+        extra: buildMovieExtras(false),
       },
       {
         type: "movie",
         id: "7shows-top-rated-movies",
         name: "7Shows Top Rated",
-        extra: [
-          { name: "genre", options: MOVIE_GENRES },
-          { name: "skip" },
-        ],
+        extra: buildMovieExtras(false),
       },
       {
         type: "movie",
         id: "7shows-now-playing-movies",
         name: "7Shows Now Playing",
-        extra: [
-          { name: "genre", options: MOVIE_GENRES },
-          { name: "skip" },
-        ],
+        extra: buildMovieExtras(false),
       },
       {
         type: "series",
         id: "7shows-trending-series",
         name: "7Shows Trending",
-        extra: [
-          { name: "genre", options: SERIES_GENRES },
-          { name: "skip" },
-          { name: "search" },
-        ],
+        extra: buildSeriesExtras(true),
       },
       {
         type: "series",
         id: "7shows-popular-series",
         name: "7Shows Popular",
-        extra: [
-          { name: "genre", options: SERIES_GENRES },
-          { name: "skip" },
-        ],
+        extra: buildSeriesExtras(false),
       },
       {
         type: "series",
         id: "7shows-top-rated-series",
         name: "7Shows Top Rated",
-        extra: [
-          { name: "genre", options: SERIES_GENRES },
-          { name: "skip" },
-        ],
+        extra: buildSeriesExtras(false),
       },
       {
         type: "series",
         id: "7shows-on-air-series",
         name: "7Shows On The Air",
-        extra: [
-          { name: "genre", options: SERIES_GENRES },
-          { name: "skip" },
-        ],
+        extra: buildSeriesExtras(false),
       },
     ],
     behaviorHints: {

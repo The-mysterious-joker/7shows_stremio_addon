@@ -67,10 +67,19 @@ function setCached<T>(key: string, value: T, ttlMs: number): T {
   return value;
 }
 
+function withDeadline<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((resolve) => {
+      setTimeout(() => resolve(fallback), ms);
+    }),
+  ]);
+}
+
 async function fetchJson<T>(
   url: string,
   headers: Record<string, string>,
-  timeoutMs = 8000,
+  timeoutMs = 6000,
 ): Promise<T | null> {
   try {
     const res = await fetch(url, {
@@ -333,15 +342,24 @@ export async function resolveStremioId(
     };
   }
 
-  // Format 2: tmdb:27205 or tmdb:1396:1:1
+  // Format 2: tmdb:27205, tmdb:1396:1:1, tmdb:movie:27205, or tmdb:tv:1396:1:1
   if (decoded.startsWith("tmdb:")) {
     const parts = decoded.split(":");
-    const tmdbId = Number.parseInt(parts[1] || "", 10);
+    const hasExplicitKind = parts[1] === "movie" || parts[1] === "tv" || parts[1] === "series";
+    const mediaType: "movie" | "tv" = hasExplicitKind
+      ? parts[1] === "tv" || parts[1] === "series"
+        ? "tv"
+        : "movie"
+      : type === "series"
+        ? "tv"
+        : "movie";
+    const idIdx = hasExplicitKind ? 2 : 1;
+    const tmdbId = Number.parseInt(parts[idIdx] || "", 10);
     if (!Number.isInteger(tmdbId) || tmdbId <= 0) return null;
-    const season = parts[2] ? Number.parseInt(parts[2], 10) : undefined;
-    const episode = parts[3] ? Number.parseInt(parts[3], 10) : undefined;
+    const season = parts[idIdx + 1] ? Number.parseInt(parts[idIdx + 1], 10) : undefined;
+    const episode = parts[idIdx + 2] ? Number.parseInt(parts[idIdx + 2], 10) : undefined;
     return {
-      mediaType: type === "series" ? "tv" : "movie",
+      mediaType,
       tmdbId,
       season: Number.isInteger(season) ? season : undefined,
       episode: Number.isInteger(episode) ? episode : undefined,
@@ -378,7 +396,7 @@ export async function resolveStremioId(
       const cine = await fetchJson<CinemetaMetaResponse>(
         `${CINEMETA_BASE}/meta/${type}/${imdbId}.json`,
         {},
-        5500,
+        3000,
       );
       if (cine?.meta?.moviedb_id && Number.isInteger(cine.meta.moviedb_id)) {
         tmdbId = cine.meta.moviedb_id;
@@ -387,6 +405,7 @@ export async function resolveStremioId(
         const search = await fetchJson<SevenShowsSearchResponse>(
           `${baseUrl}/api/search?v=5&q=${encodeURIComponent(cine.meta.name)}`,
           { Referer: `${baseUrl}/` },
+          3500,
         );
         const targetMedia = type === "series" ? "tv" : "movie";
         const yearPrefix = (cine.meta.year || "").slice(0, 4);
@@ -496,7 +515,7 @@ export async function fetchSevenShowsMeta(
         const sData = await fetchJson<SevenShowsSeasonResponse>(
           `${baseUrl}/api/tv/${tmdbId}/season/${seasonNum}`,
           { Referer: `${baseUrl}/tv/${tmdbId}` },
-          6500,
+          6000,
         );
         return { seasonNum, episodes: sData?.episodes || [] };
       }),
@@ -625,11 +644,11 @@ async function fetchDirectDownloadStreams(
   const dl = await fetchJson<SevenShowsDownloadsResponse>(
     `${baseUrl}/api/downloads?${qs.toString()}`,
     secHeaders,
-    6000,
+    2800,
   );
 
-  // Probe up to 12 rows because early rows often return 404 expired tokens while later rows work
-  const rows = (dl?.rows || []).slice(0, 12);
+  // Probe up to 6 rows with a fast per-row timeout so serverless platforms never time out
+  const rows = (dl?.rows || []).slice(0, 6);
   if (rows.length === 0) return [];
 
   const resolved = await Promise.all(
@@ -637,7 +656,7 @@ async function fetchDirectDownloadStreams(
       const fileRes = await fetchJson<SevenShowsDownloadFileResponse>(
         `${baseUrl}/api/downloads/file?t=${encodeURIComponent(row.token)}`,
         secHeaders,
-        5000,
+        2400,
       );
       if (!fileRes?.url || !fileRes.url.startsWith("https://")) return null;
 
@@ -677,7 +696,7 @@ async function fetchHlsAdaptiveStreams(
   const data = await fetchJson<PunkflixStreamResponse>(
     endpoint,
     { Referer: VIDQUEEN_REFERER },
-    6500,
+    4500,
   );
 
   const hlsUrl = data?.stream?.hls || data?.stream?.original;
@@ -717,22 +736,6 @@ async function fetchHlsAdaptiveStreams(
         bingeGroup: "7shows-hls-proxy",
       },
     },
-    {
-      name: `7Shows HLS Direct\n${resLabel}`,
-      title: `${data?.title || "Direct CDN HLS"}\nNative Referer Mode · ${codec}${hdr}${bitrate}`,
-      url: hlsUrl,
-      subtitles: subtitles.length > 0 ? subtitles : undefined,
-      behaviorHints: {
-        notWebReady: true,
-        bingeGroup: "7shows-hls-direct",
-        proxyHeaders: {
-          request: {
-            Referer: VIDQUEEN_REFERER,
-            "User-Agent": USER_AGENT,
-          },
-        },
-      },
-    },
   ];
 }
 
@@ -751,14 +754,15 @@ async function fetchCinezoDashStreams(
   const data = await fetchJson<FlikHubResponse>(
     endpoint,
     { Referer: CINEZO_REFERER, Origin: CINEZO_ORIGIN },
-    6500,
+    4500,
   );
 
   const mpdUrl = data?.source?.url;
   if (!mpdUrl || !mpdUrl.startsWith("https://")) return [];
 
   const parsed = isAllowedProxyUrl(mpdUrl, "dash");
-  if (!parsed) return [];
+  // Skip non-MPD proxy.yenime.net/file links which return 410 Gone
+  if (!parsed || !parsed.pathname.endsWith("/manifest.mpd")) return [];
 
   const label = data?.source?.label || "Cinezo";
   const proxiedMpdUrl = `${origin}/proxy/dash/manifest.mpd?u=${encodeURIComponent(mpdUrl)}`;
@@ -791,13 +795,10 @@ export async function fetchSevenShowsStreams(
   const baseUrl = getSevenShowsBaseUrl();
 
   const [hlsStreams, dashStreams, directStreams] = await Promise.all([
-    fetchHlsAdaptiveStreams(mediaType, tmdbId, origin, season, episode),
-    fetchCinezoDashStreams(mediaType, tmdbId, origin, season, episode),
-    fetchDirectDownloadStreams(baseUrl, mediaType, tmdbId, season, episode),
+    withDeadline(fetchHlsAdaptiveStreams(mediaType, tmdbId, origin, season, episode), 4800, []),
+    withDeadline(fetchCinezoDashStreams(mediaType, tmdbId, origin, season, episode), 4800, []),
+    withDeadline(fetchDirectDownloadStreams(baseUrl, mediaType, tmdbId, season, episode), 3600, []),
   ]);
-
-  const primaryHls = hlsStreams.filter((s) => !s.behaviorHints?.notWebReady);
-  const directNativeHls = hlsStreams.filter((s) => Boolean(s.behaviorHints?.notWebReady));
 
   const watchPageUrl =
     mediaType === "tv"
@@ -805,10 +806,9 @@ export async function fetchSevenShowsStreams(
       : `${baseUrl}/movie/${tmdbId}/watch`;
 
   const streams: StremioStream[] = [
-    ...primaryHls,
-    ...dashStreams,
+    ...hlsStreams,
     ...directStreams,
-    ...directNativeHls,
+    ...dashStreams,
     {
       name: "7Shows Web",
       title: `Watch on ${new URL(baseUrl).hostname} in browser`,
@@ -817,7 +817,7 @@ export async function fetchSevenShowsStreams(
   ];
 
   // Only cache when at least one playable media server resolved
-  if (primaryHls.length > 0 || dashStreams.length > 0 || directStreams.length > 0) {
+  if (hlsStreams.length > 0 || dashStreams.length > 0 || directStreams.length > 0) {
     setCached(cacheKey, streams, 3 * 60 * 1000);
   }
   return streams;
