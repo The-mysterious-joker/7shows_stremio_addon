@@ -13,6 +13,16 @@ export async function createApp() {
   const app = express();
   app.set("trust proxy", true);
 
+  app.use((req, _res, next) => {
+    const qIdx = req.url.indexOf("?");
+    const rawPath = qIdx === -1 ? req.url : req.url.slice(0, qIdx);
+    const query = qIdx === -1 ? "" : req.url.slice(qIdx);
+    if (rawPath.includes("//")) {
+      req.url = `${rawPath.replace(/\/{2,}/g, "/")}${query}`;
+    }
+    next();
+  });
+
   app.get("/api/health", (_req, res) => {
     res.json({
       ok: true,
@@ -22,8 +32,29 @@ export async function createApp() {
     });
   });
 
+  // Mount CineJoy Stremio addon (/cinejoy/manifest.json, /cinejoy/catalog/..., /cinejoy/meta/..., /cinejoy/stream/...)
   app.use("/cinejoy", createCinejoyRouter());
+
+  // Mount 7Shows Stremio addon (/manifest.json, /catalog/..., /meta/..., /stream/...)
   app.use(createStremioRouter());
+
+  // Never serve HTML for unmatched Stremio protocol routes
+  app.use(
+    [
+      "/catalog",
+      "/meta",
+      "/stream",
+      "/proxy",
+      "/cinejoy/catalog",
+      "/cinejoy/meta",
+      "/cinejoy/stream",
+      "/cinejoy/proxy",
+    ],
+    (_req, res) => {
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      res.status(404).json({ error: "Stremio endpoint not found." });
+    },
+  );
 
   const isProd = process.env.NODE_ENV === "production";
   const distDir = path.resolve(__dirname, "dist");
@@ -45,11 +76,12 @@ export async function createApp() {
   return app;
 }
 
+// Start HTTP server when executed directly (local dev, Docker, Koyeb, Render, Railway)
 if (!process.env.VERCEL) {
   const port = Number.parseInt(process.env.PORT || "3000", 10) || 3000;
   createApp().then((app) => {
     app.listen(port, "0.0.0.0", () => {
-      console.log(`Stremio Addons running on http://0.0.0.0:${port}`);
+      console.log(`7Shows Stremio Addon running on http://0.0.0.0:${port}`);
     });
   });
 }

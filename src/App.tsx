@@ -52,11 +52,36 @@ export default function App() {
     : ADDONS;
 
   const handleCopy = async (id: string, manifestUrl: string) => {
+    let ok = false;
     try {
-      await navigator.clipboard.writeText(manifestUrl);
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(manifestUrl);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+
+    if (!ok) {
+      try {
+        const textarea = document.createElement("textarea");
+        textarea.value = manifestUrl;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(textarea);
+      } catch {
+        ok = false;
+      }
+    }
+
+    if (ok) {
       setCopiedId(id);
       window.setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 2000);
-    } catch {
+    } else {
       setCopiedId(null);
     }
   };

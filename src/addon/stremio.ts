@@ -36,6 +36,16 @@ export function getRequestOrigin(req: Request): string {
   return "http://localhost:3000";
 }
 
+export function wantsManifestJson(req: Request): boolean {
+  if (req.query.format === "json" || req.query.manifest === "1") return true;
+  const secFetchDest = String(req.headers["sec-fetch-dest"] || "").toLowerCase();
+  if (secFetchDest === "document") return false;
+  const accept = String(req.headers.accept || "").toLowerCase();
+  if (accept.includes("application/json")) return true;
+  if (!accept.includes("text/html")) return true;
+  return false;
+}
+
 export function buildManifest(origin: string): StremioManifest {
   const buildMovieExtras = (includeSearch: boolean) => [
     {
@@ -221,11 +231,20 @@ export function createStremioRouter() {
     },
   );
 
-  // Manifest
-  router.get("/manifest.json", (req, res) => {
+  // Manifest (also serve JSON on "/" when requested by non-browser addon clients like Nuvio/Stremio)
+  const sendManifest = (req: Request, res: Response) => {
     applyStremioCors(res);
     res.setHeader("Cache-Control", "public, max-age=300");
     res.json(buildManifest(getRequestOrigin(req)));
+  };
+
+  router.get(["/manifest.json", "/manifest.json/"], sendManifest);
+  router.get("/", (req, res, next) => {
+    if (wantsManifestJson(req)) {
+      sendManifest(req, res);
+      return;
+    }
+    next();
   });
 
   // Catalog handler (supports /catalog/:type/:id.json and /catalog/:type/:id/:extra.json)

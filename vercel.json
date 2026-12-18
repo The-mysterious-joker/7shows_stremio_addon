@@ -4,6 +4,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "rewrites": [
+    { "source": "/cinejoy", "destination": "/api/index.ts" },
     { "source": "/cinejoy/(.*)", "destination": "/api/index.ts" },
     { "source": "/manifest.json", "destination": "/api/index.ts" },
     { "source": "/logo.svg", "destination": "/api/index.ts" },

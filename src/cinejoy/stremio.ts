@@ -2,7 +2,7 @@ import { Readable } from "node:stream";
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import express from "express";
 import type { Request, Response } from "express";
-import { getRequestOrigin } from "../addon/stremio.ts";
+import { getRequestOrigin, wantsManifestJson } from "../addon/stremio.ts";
 import type { MediaType, StremioManifest } from "../addon/types.ts";
 import {
   fetchCinejoyCatalog,
@@ -179,6 +179,7 @@ function sendProxyResult(
 export function createCinejoyRouter() {
   const router = express.Router();
 
+  // Brand SVG logo for CineJoy Stremio manifest
   router.get("/logo.svg", (_req, res) => {
     applyStremioCors(res);
     res.setHeader("Content-Type", "image/svg+xml; charset=utf-8");
@@ -193,6 +194,7 @@ export function createCinejoyRouter() {
     );
   });
 
+  // Stremio CORS preflight
   router.options(
     ["/manifest.json", "/catalog/*", "/meta/*", "/stream/*", "/proxy/*"],
     (_req, res) => {
@@ -201,12 +203,23 @@ export function createCinejoyRouter() {
     },
   );
 
-  router.get("/manifest.json", (req, res) => {
+  // Manifest (also serve JSON on "/cinejoy" and "/cinejoy/" for non-browser addon clients like Nuvio/Stremio)
+  const sendManifest = (req: Request, res: Response) => {
     applyStremioCors(res);
     res.setHeader("Cache-Control", "public, max-age=300");
     res.json(buildCinejoyManifest(getRequestOrigin(req)));
+  };
+
+  router.get(["/manifest.json", "/manifest.json/"], sendManifest);
+  router.get(["/", ""], (req, res, next) => {
+    if (wantsManifestJson(req)) {
+      sendManifest(req, res);
+      return;
+    }
+    next();
   });
 
+  // Catalog handler
   const handleCatalog = async (req: Request, res: Response) => {
     applyStremioCors(res);
     const type = normalizeType(req.params.type);
@@ -239,6 +252,7 @@ export function createCinejoyRouter() {
   router.get("/catalog/:type/:id.json", handleCatalog);
   router.get("/catalog/:type/:id/:extra.json", handleCatalog);
 
+  // Meta handler
   router.get("/meta/:type/:id.json", async (req, res) => {
     applyStremioCors(res);
     const type = normalizeType(req.params.type);
@@ -258,6 +272,7 @@ export function createCinejoyRouter() {
     res.json({ meta });
   });
 
+  // Stream handler
   router.get("/stream/:type/:id.json", async (req, res) => {
     applyStremioCors(res);
     const type = normalizeType(req.params.type);
@@ -273,6 +288,7 @@ export function createCinejoyRouter() {
     res.json({ streams });
   });
 
+  // HMAC-signed HLS, fMP4, PNG/WEBP-TS, key, and VTT subtitle proxy
   const handleHlsProxy = async (req: Request, res: Response) => {
     applyStremioCors(res);
     const rawUrl = typeof req.query.u === "string" ? req.query.u : "";
