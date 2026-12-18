@@ -1,133 +1,87 @@
-import { useCallback, useEffect, useState } from "react";
-import { Compass, ExternalLink, Film, LayoutDashboard, Server } from "lucide-react";
-import type { MediaType } from "./addon/types";
-import { CatalogBrowser } from "./components/CatalogBrowser";
-import { HostingGuide } from "./components/HostingGuide";
-import { InspectorPanel } from "./components/InspectorPanel";
-import { OverviewPanel, type AddonStatusData } from "./components/OverviewPanel";
-
-type TabId = "overview" | "catalog" | "inspector" | "hosting";
+import { useMemo, useState } from "react";
+import { Check, Copy, ExternalLink } from "lucide-react";
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabId>("overview");
-  const [status, setStatus] = useState<AddonStatusData | null>(null);
-  const [statusLoading, setStatusLoading] = useState(true);
+  const [copied, setCopied] = useState(false);
 
-  const [inspectorTarget, setInspectorTarget] = useState<{
-    type: MediaType;
-    id: string;
-  }>({ type: "movie", id: "7shows:movie:27205" });
-
-  const loadStatus = useCallback(async () => {
-    setStatusLoading(true);
-    try {
-      const res = await fetch("/api/addon-status");
-      if (!res.ok) throw new Error("Status fetch failed");
-      const json = (await res.json()) as AddonStatusData;
-      setStatus(json);
-    } catch {
-      setStatus(null);
-    } finally {
-      setStatusLoading(false);
-    }
+  const { manifestUrl, stremioInstallUrl } = useMemo(() => {
+    const origin =
+      typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
+    const normalized = origin.replace(/\/+$/, "");
+    const manifest = `${normalized}/manifest.json`;
+    const hostPath = normalized.replace(/^https?:\/\//, "");
+    return {
+      manifestUrl: manifest,
+      stremioInstallUrl: `stremio://${hostPath}/manifest.json`,
+    };
   }, []);
 
-  useEffect(() => {
-    loadStatus();
-  }, [loadStatus]);
-
-  const handleSelectMeta = (type: MediaType, id: string) => {
-    setInspectorTarget({ type, id });
-    setActiveTab("inspector");
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(manifestUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
   };
 
-  const navItems: Array<{ id: TabId; label: string; icon: typeof LayoutDashboard }> = [
-    { id: "overview", label: "Overview & Install", icon: LayoutDashboard },
-    { id: "catalog", label: "Catalog & Search", icon: Compass },
-    { id: "inspector", label: "Meta & Streams", icon: Film },
-    { id: "hosting", label: "24/7 Free Hosting", icon: Server },
-  ];
-
-  const activeLabel = navItems.find((n) => n.id === activeTab)?.label || "Overview";
-
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
-      <aside className="w-full lg:w-64 shrink-0 bg-slate-900 text-slate-100 flex flex-col border-b lg:border-b-0 lg:border-r border-slate-800">
-        <div className="px-6 py-5 border-b border-slate-800">
-          <span className="text-lg font-bold tracking-tight text-white whitespace-nowrap">
-            7Shows Addon
-          </span>
+    <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center px-6 py-12">
+      <section className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center">
+        <img
+          src="/logo.svg"
+          alt="7Shows logo"
+          width={64}
+          height={64}
+          className="mx-auto mb-5 h-16 w-16 rounded-2xl"
+        />
+
+        <h1 className="text-3xl font-bold tracking-tight text-white">
+          7Shows
+        </h1>
+        <p className="mt-2 text-sm text-slate-400">
+          Stremio addon for movies and TV series.
+        </p>
+
+        <div className="mt-7 flex flex-col gap-3">
+          <a
+            href={stremioInstallUrl}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-rose-600 px-5 py-3 text-sm font-semibold text-white hover:bg-rose-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 transition-colors whitespace-nowrap"
+          >
+            <ExternalLink className="h-4 w-4 shrink-0" />
+            <span>Install in Stremio</span>
+          </a>
+
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-800/80 px-5 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500 transition-colors whitespace-nowrap"
+          >
+            {copied ? (
+              <>
+                <Check className="h-4 w-4 shrink-0 text-emerald-400" />
+                <span>Manifest Link Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-4 w-4 shrink-0" />
+                <span>Copy Install Link</span>
+              </>
+            )}
+          </button>
         </div>
 
-        <nav className="flex lg:flex-col gap-1 p-3 overflow-x-auto" aria-label="Primary">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  isActive
-                    ? "bg-rose-600 text-white"
-                    : "text-slate-300 hover:bg-slate-800 hover:text-white"
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="mt-auto hidden lg:block border-t border-slate-800 px-6 py-4 text-xs text-slate-400">
-          <div>Stremio Protocol v3</div>
-          <div className="mt-0.5 font-mono text-slate-500">
-            {status?.upstreamBaseUrl || "https://7shows.st"}
-          </div>
+        <div className="mt-6 pt-5 border-t border-slate-800">
+          <a
+            href="/manifest.json"
+            className="block truncate font-mono text-xs text-slate-400 hover:text-slate-200 transition-colors"
+            title={manifestUrl}
+          >
+            {manifestUrl}
+          </a>
         </div>
-      </aside>
-
-      <div className="flex-1 min-w-0 flex flex-col">
-        <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between gap-8">
-          <div className="text-sm font-medium text-slate-600 truncate">
-            <span className="text-slate-400">7Shows Addon / </span>
-            <span className="text-slate-900">{activeLabel}</span>
-          </div>
-
-          <div className="shrink-0">
-            <a
-              href={status?.stremioInstallUrl || "/manifest.json"}
-              className="inline-flex items-center gap-2 rounded-md bg-rose-600 px-4 py-2 text-xs font-medium text-white hover:bg-rose-700 transition-colors whitespace-nowrap"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              Install in Stremio
-            </a>
-          </div>
-        </header>
-
-        <main className="flex-1 p-6 lg:p-8 max-w-6xl w-full mx-auto">
-          {activeTab === "overview" && (
-            <OverviewPanel
-              status={status}
-              loading={statusLoading}
-              onRefresh={loadStatus}
-              onOpenCatalog={() => setActiveTab("catalog")}
-            />
-          )}
-          {activeTab === "catalog" && (
-            <CatalogBrowser onSelectMeta={handleSelectMeta} />
-          )}
-          {activeTab === "inspector" && (
-            <InspectorPanel
-              initialType={inspectorTarget.type}
-              initialId={inspectorTarget.id}
-            />
-          )}
-          {activeTab === "hosting" && <HostingGuide />}
-        </main>
-      </div>
-    </div>
+      </section>
+    </main>
   );
 }
