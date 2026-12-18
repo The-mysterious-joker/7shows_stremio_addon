@@ -1,3 +1,5 @@
+import { Readable } from "node:stream";
+import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import express from "express";
 import type { Request, Response } from "express";
 import {
@@ -6,29 +8,40 @@ import {
   fetchSevenShowsStreams,
   getSevenShowsBaseUrl,
   isAllowedProxyUrl,
-  MOVIE_GENRES,
+  proxyCinezoDashManifest,
+  proxyCinezoDashSegment,
   proxyPunkflixAsset,
-  SERIES_GENRES,
 } from "./client.ts";
+import { MOVIE_GENRES, SERIES_GENRES } from "./genres.ts";
 import type { MediaType, StremioManifest } from "./types.ts";
 
 export function getRequestOrigin(req: Request): string {
+  const fwdHost = (req.headers["x-forwarded-host"] as string)?.split(",")[0]?.trim();
+  const host = fwdHost || req.get("host");
+  if (host) {
+    const fwdProto = (req.headers["x-forwarded-proto"] as string)?.split(",")[0]?.trim();
+    const isLocal =
+      host.startsWith("localhost") ||
+      host.startsWith("127.0.0.1") ||
+      host.startsWith("[::1]");
+    const proto = fwdProto || (isLocal ? "http" : req.protocol || "https");
+    return `${proto}://${host}`;
+  }
+
   const configured = process.env.APP_URL?.trim();
-  if (configured && configured.startsWith("http")) {
+  if (configured && configured.startsWith("http") && !configured.includes("MY_APP_URL")) {
     return configured.replace(/\/+$/, "");
   }
-  const proto = (req.headers["x-forwarded-proto"] as string)?.split(",")[0]?.trim() || req.protocol || "http";
-  const host = (req.headers["x-forwarded-host"] as string)?.split(",")[0]?.trim() || req.get("host") || "localhost:3000";
-  return `${proto}://${host}`;
+  return "http://localhost:3000";
 }
 
 export function buildManifest(origin: string): StremioManifest {
   return {
     id: "com.7shows.stremio.addon",
-    version: "1.0.0",
+    version: "1.1.0",
     name: "7Shows",
     description:
-      "Movies & TV series catalogs, posters, episode metadata, and live HLS/Direct playback from 7shows.st.",
+      "Movies & TV series catalogs, posters, episode metadata, expanded genres, and multi-server HLS/DASH/Direct playback from 7shows.st.",
     logo: `${origin}/logo.svg`,
     resources: [
       "catalog",
@@ -51,7 +64,7 @@ export function buildManifest(origin: string): StremioManifest {
         id: "7shows-trending-movies",
         name: "7Shows Trending",
         extra: [
-          { name: "genre", options: Object.keys(MOVIE_GENRES) },
+          { name: "genre", options: MOVIE_GENRES },
           { name: "skip" },
           { name: "search" },
         ],
@@ -61,7 +74,25 @@ export function buildManifest(origin: string): StremioManifest {
         id: "7shows-popular-movies",
         name: "7Shows Popular",
         extra: [
-          { name: "genre", options: Object.keys(MOVIE_GENRES) },
+          { name: "genre", options: MOVIE_GENRES },
+          { name: "skip" },
+        ],
+      },
+      {
+        type: "movie",
+        id: "7shows-top-rated-movies",
+        name: "7Shows Top Rated",
+        extra: [
+          { name: "genre", options: MOVIE_GENRES },
+          { name: "skip" },
+        ],
+      },
+      {
+        type: "movie",
+        id: "7shows-now-playing-movies",
+        name: "7Shows Now Playing",
+        extra: [
+          { name: "genre", options: MOVIE_GENRES },
           { name: "skip" },
         ],
       },
@@ -70,7 +101,7 @@ export function buildManifest(origin: string): StremioManifest {
         id: "7shows-trending-series",
         name: "7Shows Trending",
         extra: [
-          { name: "genre", options: Object.keys(SERIES_GENRES) },
+          { name: "genre", options: SERIES_GENRES },
           { name: "skip" },
           { name: "search" },
         ],
@@ -80,7 +111,25 @@ export function buildManifest(origin: string): StremioManifest {
         id: "7shows-popular-series",
         name: "7Shows Popular",
         extra: [
-          { name: "genre", options: Object.keys(SERIES_GENRES) },
+          { name: "genre", options: SERIES_GENRES },
+          { name: "skip" },
+        ],
+      },
+      {
+        type: "series",
+        id: "7shows-top-rated-series",
+        name: "7Shows Top Rated",
+        extra: [
+          { name: "genre", options: SERIES_GENRES },
+          { name: "skip" },
+        ],
+      },
+      {
+        type: "series",
+        id: "7shows-on-air-series",
+        name: "7Shows On The Air",
+        extra: [
+          { name: "genre", options: SERIES_GENRES },
           { name: "skip" },
         ],
       },
@@ -110,6 +159,7 @@ function applyStremioCors(res: Response) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "*");
+  res.setHeader("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges");
 }
 
 function normalizeType(raw: string): MediaType | null {
@@ -117,9 +167,40 @@ function normalizeType(raw: string): MediaType | null {
   return null;
 }
 
+function sendProxyResult(
+  res: Response,
+  proxied: Awaited<ReturnType<typeof proxyPunkflixAsset>>,
+  method: "GET" | "HEAD",
+) {
+  res.status(proxied.status);
+  res.setHeader("Content-Type", proxied.contentType);
+  for (const [k, v] of Object.entries(proxied.headers)) {
+    res.setHeader(k, v);
+  }
+  if (method === "HEAD") {
+    res.end();
+    return;
+  }
+  if (typeof proxied.bodyText === "string") {
+    res.send(proxied.bodyText);
+    return;
+  }
+  if (proxied.bodyStream) {
+    const nodeStream = Readable.fromWeb(proxied.bodyStream as unknown as NodeWebReadableStream);
+    nodeStream.on("error", () => {
+      if (!res.headersSent) res.status(502);
+      res.end();
+    });
+    nodeStream.pipe(res);
+    return;
+  }
+  res.end();
+}
+
 export function createStremioRouter() {
   const router = express.Router();
 
+  // Brand SVG logo for Stremio addon manifest
   router.get("/logo.svg", (_req, res) => {
     applyStremioCors(res);
     res.setHeader("Content-Type", "image/svg+xml; charset=utf-8");
@@ -134,17 +215,23 @@ export function createStremioRouter() {
     );
   });
 
-  router.options(["/manifest.json", "/catalog/*", "/meta/*", "/stream/*", "/proxy/hls"], (_req, res) => {
-    applyStremioCors(res);
-    res.status(204).end();
-  });
+  // Stremio CORS preflight
+  router.options(
+    ["/manifest.json", "/catalog/*", "/meta/*", "/stream/*", "/proxy/*"],
+    (_req, res) => {
+      applyStremioCors(res);
+      res.status(204).end();
+    },
+  );
 
+  // Manifest
   router.get("/manifest.json", (req, res) => {
     applyStremioCors(res);
     res.setHeader("Cache-Control", "public, max-age=300");
     res.json(buildManifest(getRequestOrigin(req)));
   });
 
+  // Catalog handler (supports /catalog/:type/:id.json and /catalog/:type/:id/:extra.json)
   const handleCatalog = async (req: Request, res: Response) => {
     applyStremioCors(res);
     const type = normalizeType(req.params.type);
@@ -177,6 +264,7 @@ export function createStremioRouter() {
   router.get("/catalog/:type/:id.json", handleCatalog);
   router.get("/catalog/:type/:id/:extra.json", handleCatalog);
 
+  // Meta handler
   router.get("/meta/:type/:id.json", async (req, res) => {
     applyStremioCors(res);
     const type = normalizeType(req.params.type);
@@ -196,6 +284,7 @@ export function createStremioRouter() {
     res.json({ meta });
   });
 
+  // Stream handler
   router.get("/stream/:type/:id.json", async (req, res) => {
     applyStremioCors(res);
     const type = normalizeType(req.params.type);
@@ -211,10 +300,11 @@ export function createStremioRouter() {
     res.json({ streams });
   });
 
-  router.get("/proxy/hls", async (req, res) => {
+  // Allowlisted HLS, segment, and VTT subtitle proxy for Punkflix CDN
+  const handleHlsProxy = async (req: Request, res: Response) => {
     applyStremioCors(res);
     const rawUrl = typeof req.query.u === "string" ? req.query.u : "";
-    const parsed = isAllowedProxyUrl(rawUrl);
+    const parsed = isAllowedProxyUrl(rawUrl, "hls");
     if (!parsed) {
       res.status(400).json({ error: "Invalid or disallowed stream host." });
       return;
@@ -223,23 +313,81 @@ export function createStremioRouter() {
     try {
       const origin = getRequestOrigin(req);
       const rangeHeader = typeof req.headers.range === "string" ? req.headers.range : undefined;
-      const proxied = await proxyPunkflixAsset(parsed, origin, rangeHeader);
-
-      res.status(proxied.status);
-      res.setHeader("Content-Type", proxied.contentType);
-      for (const [k, v] of Object.entries(proxied.headers)) {
-        res.setHeader(k, v);
-      }
-      if (typeof proxied.body === "string") {
-        res.send(proxied.body);
-      } else {
-        res.send(Buffer.from(proxied.body));
-      }
+      const method = req.method === "HEAD" ? "HEAD" : "GET";
+      const proxied = await proxyPunkflixAsset(parsed, origin, rangeHeader, method);
+      sendProxyResult(res, proxied, method);
     } catch {
       res.status(502).json({ error: "Upstream stream unavailable." });
     }
+  };
+
+  router.all(
+    [
+      "/proxy/hls",
+      "/proxy/hls/master.m3u8",
+      "/proxy/hls/playlist.m3u8",
+      "/proxy/hls/segment.mp4",
+      "/proxy/hls/segment.ts",
+      "/proxy/hls/sub.vtt",
+    ],
+    (req, res, next) => {
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        next();
+        return;
+      }
+      void handleHlsProxy(req, res);
+    },
+  );
+
+  // Allowlisted Cinezo DASH MPD proxy
+  router.all("/proxy/dash/manifest.mpd", async (req, res, next) => {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      next();
+      return;
+    }
+    applyStremioCors(res);
+    const rawUrl = typeof req.query.u === "string" ? req.query.u : "";
+    const parsed = isAllowedProxyUrl(rawUrl, "dash");
+    if (!parsed) {
+      res.status(400).json({ error: "Invalid or disallowed DASH host." });
+      return;
+    }
+
+    try {
+      const origin = getRequestOrigin(req);
+      const method = req.method === "HEAD" ? "HEAD" : "GET";
+      const proxied = await proxyCinezoDashManifest(parsed, origin, method);
+      sendProxyResult(res, proxied, method);
+    } catch {
+      res.status(502).json({ error: "Upstream DASH manifest unavailable." });
+    }
   });
 
+  // Allowlisted Cinezo DASH segment proxy
+  router.all("/proxy/dash/seg/:base/*", async (req, res, next) => {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      next();
+      return;
+    }
+    applyStremioCors(res);
+    const encodedBase = req.params.base || "";
+    const segmentFile = (req.params as Record<string, string>)["0"] || "";
+    const rangeHeader = typeof req.headers.range === "string" ? req.headers.range : undefined;
+    const method = req.method === "HEAD" ? "HEAD" : "GET";
+
+    try {
+      const proxied = await proxyCinezoDashSegment(encodedBase, segmentFile, rangeHeader, method);
+      if (!proxied) {
+        res.status(400).json({ error: "Invalid or disallowed DASH segment." });
+        return;
+      }
+      sendProxyResult(res, proxied, method);
+    } catch {
+      res.status(502).json({ error: "Upstream DASH segment unavailable." });
+    }
+  });
+
+  // Inspector API for the web dashboard
   router.get("/api/addon-status", async (req, res) => {
     const origin = getRequestOrigin(req);
     const baseUrl = getSevenShowsBaseUrl();

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Film, Search, Tv } from "lucide-react";
+import { MOVIE_GENRES, SERIES_GENRES } from "../addon/genres";
 import type { MediaType, StremioMetaPreview } from "../addon/types";
 
 interface CatalogBrowserProps {
@@ -13,36 +14,16 @@ const CATALOG_OPTIONS: Array<{
 }> = [
   { type: "movie", id: "7shows-trending-movies", label: "Trending Movies" },
   { type: "movie", id: "7shows-popular-movies", label: "Popular Movies" },
+  { type: "movie", id: "7shows-top-rated-movies", label: "Top Rated Movies" },
+  { type: "movie", id: "7shows-now-playing-movies", label: "Now Playing" },
   { type: "series", id: "7shows-trending-series", label: "Trending Series" },
   { type: "series", id: "7shows-popular-series", label: "Popular Series" },
+  { type: "series", id: "7shows-top-rated-series", label: "Top Rated Series" },
+  { type: "series", id: "7shows-on-air-series", label: "On The Air" },
 ];
 
-const MOVIE_GENRE_LIST = [
-  "Action",
-  "Adventure",
-  "Animation",
-  "Comedy",
-  "Crime",
-  "Documentary",
-  "Drama",
-  "Fantasy",
-  "Horror",
-  "Mystery",
-  "Romance",
-  "Science Fiction",
-  "Thriller",
-];
-
-const SERIES_GENRE_LIST = [
-  "Action & Adventure",
-  "Animation",
-  "Comedy",
-  "Crime",
-  "Documentary",
-  "Drama",
-  "Mystery",
-  "Sci-Fi & Fantasy",
-];
+const MOVIE_GENRE_LIST = MOVIE_GENRES;
+const SERIES_GENRE_LIST = SERIES_GENRES;
 
 const PosterCard: React.FC<{
   item: StremioMetaPreview;
@@ -167,6 +148,7 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({ onSelectMeta }) 
 
   return (
     <div className="space-y-6">
+      {/* Toolbar */}
       <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-1 rounded-md bg-slate-100 p-1">
@@ -278,6 +260,7 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({ onSelectMeta }) 
         </div>
       </div>
 
+      {/* Results Grid */}
       {loading ? (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
           {Array.from({ length: 10 }).map((_, idx) => (

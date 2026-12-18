@@ -44,7 +44,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       hls.loadSource(previewUrl);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        video.play().catch(() => {});
+        video.play().catch(() => {
+          // Autoplay may be blocked until user clicks play
+        });
       });
       hls.on(Hls.Events.ERROR, (_ev, data) => {
         if (data.fatal) {
@@ -59,7 +61,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     }
 
     video.src = previewUrl;
-    video.play().catch(() => {});
+    video.play().catch(() => {
+      // Autoplay fallback
+    });
     return () => {
       video.removeAttribute("src");
       video.load();
@@ -169,6 +173,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Lookup Bar */}
       <form
         onSubmit={handleSubmit}
         className="rounded-lg border border-slate-200 bg-white p-4 flex flex-col gap-3 sm:flex-row sm:items-center"
@@ -230,6 +235,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         </div>
       </form>
 
+      {/* Metadata Panel */}
       {metaLoading ? (
         <div className="h-64 rounded-lg border border-slate-200 bg-white animate-pulse" />
       ) : metaError ? (
@@ -317,10 +323,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 ) : null}
               </div>
 
+              {/* Episode selector for TV series */}
               {mediaType === "series" && seasons.length > 0 ? (
                 <div className="border-t border-slate-100 pt-4 space-y-3">
                   <div className="flex flex-wrap items-center gap-3">
-                    <label htmlFor="season-select" className="text-xs font-medium text-slate-700">
+                    <label
+                      htmlFor="season-select"
+                      className="text-xs font-medium text-slate-700"
+                    >
                       Season
                     </label>
                     <select
@@ -341,7 +351,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       ))}
                     </select>
 
-                    <label htmlFor="episode-select" className="text-xs font-medium text-slate-700">
+                    <label
+                      htmlFor="episode-select"
+                      className="text-xs font-medium text-slate-700"
+                    >
                       Episode
                     </label>
                     <select
@@ -370,6 +383,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         </section>
       ) : null}
 
+      {/* Streams Table */}
       <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <div>
@@ -443,8 +457,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 {streams.map((stream, idx) => {
                   const target = stream.url || stream.externalUrl || "";
                   const isHlsProxy = Boolean(stream.url?.includes("/proxy/hls"));
+                  const isDashProxy = Boolean(
+                    stream.url?.includes("/proxy/dash") || stream.url?.includes(".mpd"),
+                  );
                   const isDirectFile = Boolean(
-                    stream.url && !stream.behaviorHints?.notWebReady && !isHlsProxy,
+                    stream.url &&
+                      !stream.behaviorHints?.notWebReady &&
+                      !isHlsProxy &&
+                      !isDashProxy,
                   );
 
                   return (

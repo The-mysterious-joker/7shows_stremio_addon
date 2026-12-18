@@ -1,3 +1,9 @@
+import {
+  MOVIE_GENRE_BY_ID,
+  MOVIE_GENRE_QUERY_MAP,
+  SERIES_GENRE_BY_ID,
+  SERIES_GENRE_QUERY_MAP,
+} from "./genres.ts";
 import type {
   MediaType,
   StremioMetaDetail,
@@ -28,58 +34,19 @@ export function getSevenShowsBaseUrl(): string {
 const TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p";
 const PUNKFLIX_BASE = "https://punkflix.net";
 const VIDQUEEN_REFERER = "https://player.vidqueen.st/";
+const FLIKHUB_BASE = "https://proxy3.flikhub.net";
+const CINEZO_ORIGIN = "https://player.cinezo.live";
+const CINEZO_REFERER = "https://player.cinezo.live/";
 const CINEMETA_BASE = "https://v3-cinemeta.strem.io";
 
-export const MOVIE_GENRES: Record<string, number> = {
-  Action: 28,
-  Adventure: 12,
-  Animation: 16,
-  Comedy: 35,
-  Crime: 80,
-  Documentary: 99,
-  Drama: 18,
-  Family: 10751,
-  Fantasy: 14,
-  History: 36,
-  Horror: 27,
-  Music: 10402,
-  Mystery: 9648,
-  Romance: 10749,
-  "Science Fiction": 878,
-  Thriller: 53,
-  War: 10752,
-  Western: 37,
-};
-
-export const SERIES_GENRES: Record<string, number> = {
-  "Action & Adventure": 10759,
-  Animation: 16,
-  Comedy: 35,
-  Crime: 80,
-  Documentary: 99,
-  Drama: 18,
-  Family: 10751,
-  Kids: 10762,
-  Mystery: 9648,
-  "Sci-Fi & Fantasy": 10765,
-  War: 10768,
-  Western: 37,
-};
-
-const MOVIE_GENRE_BY_ID: Record<number, string> = Object.fromEntries(
-  Object.entries(MOVIE_GENRES).map(([name, id]) => [id, name]),
-);
-const SERIES_GENRE_BY_ID: Record<number, string> = Object.fromEntries(
-  Object.entries(SERIES_GENRES).map(([name, id]) => [id, name]),
-);
-
+// Lightweight in-memory TTL cache
 interface CacheEntry<T> {
   value: T;
   expiresAt: number;
 }
 
 const cache = new Map<string, CacheEntry<unknown>>();
-const MAX_CACHE_SIZE = 600;
+const MAX_CACHE_SIZE = 750;
 
 function getCached<T>(key: string): T | null {
   const entry = cache.get(key);
@@ -184,6 +151,21 @@ function mapTmdbPreview(item: TmdbListItem, type: MediaType): StremioMetaPreview
   };
 }
 
+function resolveGenreQuery(type: MediaType, genre?: string): string | undefined {
+  if (!genre) return undefined;
+  const map = type === "movie" ? MOVIE_GENRE_QUERY_MAP : SERIES_GENRE_QUERY_MAP;
+  if (map[genre]) return map[genre];
+
+  const normalized = genre.trim().toLowerCase();
+  for (const [label, value] of Object.entries(map)) {
+    if (label.toLowerCase() === normalized) return value;
+  }
+  if (type === "series" && normalized === "war") return "10768";
+  if (type === "series" && normalized === "sci-fi") return "10765";
+  if (type === "movie" && (normalized === "sci-fi" || normalized === "scifi")) return "878";
+  return undefined;
+}
+
 export async function fetchSevenShowsCatalog(params: {
   type: MediaType;
   catalogId: string;
@@ -230,12 +212,22 @@ export async function fetchSevenShowsCatalog(params: {
   if (cached) return cached;
 
   const tmdbMedia = type === "movie" ? "movie" : "tv";
-  const genreMap = type === "movie" ? MOVIE_GENRES : SERIES_GENRES;
-  const genreId = genre ? genreMap[genre] : undefined;
+  const genreQuery = resolveGenreQuery(type, genre);
 
   let tmdbUrl: string;
-  if (genreId) {
-    tmdbUrl = `${baseUrl}/api/tmdb?path=/discover/${tmdbMedia}&with_genres=${genreId}&sort_by=popularity.desc&page=${page}`;
+  if (genreQuery) {
+    if (genreQuery.startsWith("path:")) {
+      const apiPath = genreQuery.slice("path:".length);
+      tmdbUrl = `${baseUrl}/api/tmdb?path=${apiPath}&page=${page}`;
+    } else {
+      tmdbUrl = `${baseUrl}/api/tmdb?path=/discover/${tmdbMedia}&with_genres=${encodeURIComponent(genreQuery)}&sort_by=popularity.desc&page=${page}`;
+    }
+  } else if (catalogId.includes("top-rated")) {
+    tmdbUrl = `${baseUrl}/api/tmdb?path=/${tmdbMedia}/top_rated&page=${page}`;
+  } else if (catalogId.includes("now-playing") && tmdbMedia === "movie") {
+    tmdbUrl = `${baseUrl}/api/tmdb?path=/movie/now_playing&page=${page}`;
+  } else if (catalogId.includes("on-air") && tmdbMedia === "tv") {
+    tmdbUrl = `${baseUrl}/api/tmdb?path=/tv/on_the_air&page=${page}`;
   } else if (catalogId.includes("popular")) {
     tmdbUrl = `${baseUrl}/api/tmdb?path=/${tmdbMedia}/popular&page=${page}`;
   } else {
@@ -312,12 +304,20 @@ export interface ResolvedId {
   episode?: number;
 }
 
+function normalizeTitleForMatch(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
 export async function resolveStremioId(
   type: MediaType,
   rawId: string,
 ): Promise<ResolvedId | null> {
-  const decoded = decodeURIComponent(rawId);
+  const decoded = decodeURIComponent(rawId).trim();
 
+  // Format 1: 7shows:movie:27205 or 7shows:tv:1396 or 7shows:tv:1396:1:1
   if (decoded.startsWith("7shows:")) {
     const parts = decoded.split(":");
     const media = parts[1] === "tv" || type === "series" ? "tv" : "movie";
@@ -333,6 +333,7 @@ export async function resolveStremioId(
     };
   }
 
+  // Format 2: tmdb:27205 or tmdb:1396:1:1
   if (decoded.startsWith("tmdb:")) {
     const parts = decoded.split(":");
     const tmdbId = Number.parseInt(parts[1] || "", 10);
@@ -347,6 +348,22 @@ export async function resolveStremioId(
     };
   }
 
+  // Format 3: Bare numeric TMDB ID like 27205 or 1396:1:1
+  if (/^\d+(:\d+:\d+)?$/.test(decoded)) {
+    const parts = decoded.split(":");
+    const tmdbId = Number.parseInt(parts[0] || "", 10);
+    if (!Number.isInteger(tmdbId) || tmdbId <= 0) return null;
+    const season = parts[1] ? Number.parseInt(parts[1], 10) : undefined;
+    const episode = parts[2] ? Number.parseInt(parts[2], 10) : undefined;
+    return {
+      mediaType: type === "series" ? "tv" : "movie",
+      tmdbId,
+      season: Number.isInteger(season) ? season : undefined,
+      episode: Number.isInteger(episode) ? episode : undefined,
+    };
+  }
+
+  // Format 4: IMDb ID tt1375666 or tt0903747:1:1
   if (decoded.startsWith("tt")) {
     const parts = decoded.split(":");
     const imdbId = parts[0];
@@ -361,7 +378,7 @@ export async function resolveStremioId(
       const cine = await fetchJson<CinemetaMetaResponse>(
         `${CINEMETA_BASE}/meta/${type}/${imdbId}.json`,
         {},
-        5000,
+        5500,
       );
       if (cine?.meta?.moviedb_id && Number.isInteger(cine.meta.moviedb_id)) {
         tmdbId = cine.meta.moviedb_id;
@@ -373,13 +390,19 @@ export async function resolveStremioId(
         );
         const targetMedia = type === "series" ? "tv" : "movie";
         const yearPrefix = (cine.meta.year || "").slice(0, 4);
+        const targetTitle = normalizeTitleForMatch(cine.meta.name);
+        const candidates = (search?.results || []).filter(
+          (r) => r.mediaType === targetMedia && Number.isInteger(r.id),
+        );
         const match =
-          (search?.results || []).find(
+          candidates.find(
             (r) =>
-              r.mediaType === targetMedia &&
               (!yearPrefix || r.year === yearPrefix) &&
-              r.title.toLowerCase() === cine.meta!.name.toLowerCase(),
-          ) || (search?.results || []).find((r) => r.mediaType === targetMedia);
+              normalizeTitleForMatch(r.title) === targetTitle,
+          ) ||
+          candidates.find((r) => normalizeTitleForMatch(r.title) === targetTitle) ||
+          candidates.find((r) => !yearPrefix || r.year === yearPrefix) ||
+          candidates[0];
         if (match?.id) tmdbId = match.id;
       }
       if (tmdbId) setCached(cacheKey, tmdbId, 24 * 60 * 60 * 1000);
@@ -565,6 +588,15 @@ interface PunkflixStreamResponse {
   }>;
 }
 
+interface FlikHubResponse {
+  source?: {
+    source?: string;
+    label?: string;
+    url?: string;
+    type?: string;
+  };
+}
+
 async function fetchDirectDownloadStreams(
   baseUrl: string,
   mediaType: "movie" | "tv",
@@ -593,10 +625,11 @@ async function fetchDirectDownloadStreams(
   const dl = await fetchJson<SevenShowsDownloadsResponse>(
     `${baseUrl}/api/downloads?${qs.toString()}`,
     secHeaders,
-    5500,
+    6000,
   );
 
-  const rows = (dl?.rows || []).slice(0, 6);
+  // Probe up to 12 rows because early rows often return 404 expired tokens while later rows work
+  const rows = (dl?.rows || []).slice(0, 12);
   if (rows.length === 0) return [];
 
   const resolved = await Promise.all(
@@ -604,7 +637,7 @@ async function fetchDirectDownloadStreams(
       const fileRes = await fetchJson<SevenShowsDownloadFileResponse>(
         `${baseUrl}/api/downloads/file?t=${encodeURIComponent(row.token)}`,
         secHeaders,
-        4500,
+        5000,
       );
       if (!fileRes?.url || !fileRes.url.startsWith("https://")) return null;
 
@@ -644,7 +677,7 @@ async function fetchHlsAdaptiveStreams(
   const data = await fetchJson<PunkflixStreamResponse>(
     endpoint,
     { Referer: VIDQUEEN_REFERER },
-    5500,
+    6500,
   );
 
   const hlsUrl = data?.stream?.hls || data?.stream?.original;
@@ -665,16 +698,19 @@ async function fetchHlsAdaptiveStreams(
     .slice(0, 20)
     .map((sub, idx) => ({
       id: `sub-${idx}-${sub.language || sub.lang || "en"}`,
-      url: `${origin}/proxy/hls?u=${encodeURIComponent(sub.url!)}`,
-      lang: sub.title ? `${sub.language || sub.lang || "eng"} (${sub.title})` : sub.language || sub.lang || "eng",
+      url: `${origin}/proxy/hls/sub.vtt?u=${encodeURIComponent(sub.url!)}`,
+      lang: sub.title
+        ? `${sub.language || sub.lang || "eng"} (${sub.title})`
+        : sub.language || sub.lang || "eng",
     }));
 
-  const proxiedUrl = `${origin}/proxy/hls?u=${encodeURIComponent(hlsUrl)}`;
+  // Explicit .m3u8 path suffix ensures ExoPlayer, AVPlayer, Nuvio, and Stremio detect HLS reliably
+  const proxiedUrl = `${origin}/proxy/hls/master.m3u8?u=${encodeURIComponent(hlsUrl)}`;
 
   return [
     {
-      name: `7Shows HLS\n${resLabel}`,
-      title: `${data?.title || "Adaptive Stream"}\nHLS Proxy · ${codec}${hdr}${bitrate} · ${subtitles.length} Subtitles`,
+      name: `7Shows Server 1 · HLS\n${resLabel}`,
+      title: `${data?.title || "Adaptive Stream"}\nVidQueen HLS Proxy · ${codec}${hdr}${bitrate} · ${subtitles.length} Subtitles`,
       url: proxiedUrl,
       subtitles: subtitles.length > 0 ? subtitles : undefined,
       behaviorHints: {
@@ -683,7 +719,7 @@ async function fetchHlsAdaptiveStreams(
     },
     {
       name: `7Shows HLS Direct\n${resLabel}`,
-      title: `${data?.title || "Direct CDN HLS"}\nDirect Referer Mode · ${codec}${hdr}${bitrate}`,
+      title: `${data?.title || "Direct CDN HLS"}\nNative Referer Mode · ${codec}${hdr}${bitrate}`,
       url: hlsUrl,
       subtitles: subtitles.length > 0 ? subtitles : undefined,
       behaviorHints: {
@@ -695,6 +731,45 @@ async function fetchHlsAdaptiveStreams(
             "User-Agent": USER_AGENT,
           },
         },
+      },
+    },
+  ];
+}
+
+async function fetchCinezoDashStreams(
+  mediaType: "movie" | "tv",
+  tmdbId: number,
+  origin: string,
+  season?: number,
+  episode?: number,
+): Promise<StremioStream[]> {
+  const endpoint =
+    mediaType === "tv"
+      ? `${FLIKHUB_BASE}/tv?id=${tmdbId}&season=${season || 1}&episode=${episode || 1}`
+      : `${FLIKHUB_BASE}/movie?id=${tmdbId}`;
+
+  const data = await fetchJson<FlikHubResponse>(
+    endpoint,
+    { Referer: CINEZO_REFERER, Origin: CINEZO_ORIGIN },
+    6500,
+  );
+
+  const mpdUrl = data?.source?.url;
+  if (!mpdUrl || !mpdUrl.startsWith("https://")) return [];
+
+  const parsed = isAllowedProxyUrl(mpdUrl, "dash");
+  if (!parsed) return [];
+
+  const label = data?.source?.label || "Cinezo";
+  const proxiedMpdUrl = `${origin}/proxy/dash/manifest.mpd?u=${encodeURIComponent(mpdUrl)}`;
+
+  return [
+    {
+      name: `7Shows Server 2 · DASH\n1080p`,
+      title: `${label} Adaptive Stream\nDASH Proxy · Multi-Quality MP4`,
+      url: proxiedMpdUrl,
+      behaviorHints: {
+        bingeGroup: "7shows-cinezo-dash",
       },
     },
   ];
@@ -715,10 +790,14 @@ export async function fetchSevenShowsStreams(
 
   const baseUrl = getSevenShowsBaseUrl();
 
-  const [hlsStreams, directStreams] = await Promise.all([
+  const [hlsStreams, dashStreams, directStreams] = await Promise.all([
     fetchHlsAdaptiveStreams(mediaType, tmdbId, origin, season, episode),
+    fetchCinezoDashStreams(mediaType, tmdbId, origin, season, episode),
     fetchDirectDownloadStreams(baseUrl, mediaType, tmdbId, season, episode),
   ]);
+
+  const primaryHls = hlsStreams.filter((s) => !s.behaviorHints?.notWebReady);
+  const directNativeHls = hlsStreams.filter((s) => Boolean(s.behaviorHints?.notWebReady));
 
   const watchPageUrl =
     mediaType === "tv"
@@ -726,8 +805,10 @@ export async function fetchSevenShowsStreams(
       : `${baseUrl}/movie/${tmdbId}/watch`;
 
   const streams: StremioStream[] = [
-    ...hlsStreams,
+    ...primaryHls,
+    ...dashStreams,
     ...directStreams,
+    ...directNativeHls,
     {
       name: "7Shows Web",
       title: `Watch on ${new URL(baseUrl).hostname} in browser`,
@@ -735,18 +816,34 @@ export async function fetchSevenShowsStreams(
     },
   ];
 
-  return setCached(cacheKey, streams, 3 * 60 * 1000);
+  // Only cache when at least one playable media server resolved
+  if (primaryHls.length > 0 || dashStreams.length > 0 || directStreams.length > 0) {
+    setCached(cacheKey, streams, 3 * 60 * 1000);
+  }
+  return streams;
 }
 
-export function isAllowedProxyUrl(rawUrl: string): URL | null {
+export function isAllowedProxyUrl(
+  rawUrl: string,
+  scope: "hls" | "dash" = "hls",
+): URL | null {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== "https:") return null;
-    if (
-      parsed.hostname === "punkflix.net" ||
-      parsed.hostname.endsWith(".punkflix.net")
-    ) {
-      return parsed;
+    if (scope === "hls") {
+      if (
+        parsed.hostname === "punkflix.net" ||
+        parsed.hostname.endsWith(".punkflix.net")
+      ) {
+        return parsed;
+      }
+      return null;
+    }
+    if (scope === "dash") {
+      if (parsed.hostname === "proxy.yenime.net") {
+        return parsed;
+      }
+      return null;
     }
     return null;
   } catch {
@@ -754,16 +851,44 @@ export function isAllowedProxyUrl(rawUrl: string): URL | null {
   }
 }
 
+export interface ProxyAssetResult {
+  status: number;
+  contentType: string;
+  bodyText?: string;
+  bodyStream?: ReadableStream<Uint8Array> | null;
+  headers: Record<string, string>;
+}
+
+function inferSegmentContentType(pathname: string, upstreamType: string): string {
+  const lower = pathname.toLowerCase();
+  if (lower.endsWith(".m3u8")) return "application/vnd.apple.mpegurl; charset=utf-8";
+  if (lower.endsWith(".vtt")) return "text/vtt; charset=utf-8";
+  if (lower.endsWith(".srt")) return "application/x-subrip; charset=utf-8";
+  if (lower.endsWith(".ts")) return "video/mp2t";
+  if (lower.endsWith(".aac")) return "audio/aac";
+  // Punkflix disguises fMP4 init/media segments with .jpg/.png/.webp extensions
+  if (
+    lower.endsWith(".jpg") ||
+    lower.endsWith(".jpeg") ||
+    lower.endsWith(".png") ||
+    lower.endsWith(".webp") ||
+    lower.endsWith(".m4s") ||
+    lower.endsWith(".mp4")
+  ) {
+    return "video/mp4";
+  }
+  if (upstreamType.startsWith("image/")) {
+    return "video/mp4";
+  }
+  return upstreamType || "application/octet-stream";
+}
+
 export async function proxyPunkflixAsset(
   targetUrl: URL,
   origin: string,
   rangeHeader?: string,
-): Promise<{
-  status: number;
-  contentType: string;
-  body: string | ArrayBuffer;
-  headers: Record<string, string>;
-}> {
+  method: "GET" | "HEAD" = "GET",
+): Promise<ProxyAssetResult> {
   const upstreamHeaders: Record<string, string> = {
     "User-Agent": USER_AGENT,
     Referer: VIDQUEEN_REFERER,
@@ -773,48 +898,73 @@ export async function proxyPunkflixAsset(
   }
 
   const upstream = await fetch(targetUrl.toString(), {
+    method,
     headers: upstreamHeaders,
     signal: AbortSignal.timeout(15000),
   });
 
-  const contentType = upstream.headers.get("content-type") || "application/octet-stream";
+  const rawType = upstream.headers.get("content-type") || "application/octet-stream";
   const isPlaylist =
-    targetUrl.pathname.endsWith(".m3u8") ||
-    contentType.includes("mpegurl") ||
-    contentType.includes("x-mpegURL");
+    targetUrl.pathname.toLowerCase().endsWith(".m3u8") ||
+    rawType.includes("mpegurl") ||
+    rawType.includes("x-mpegURL");
 
   if (isPlaylist && upstream.ok) {
+    if (method === "HEAD") {
+      return {
+        status: 200,
+        contentType: "application/vnd.apple.mpegurl; charset=utf-8",
+        bodyText: "",
+        headers: {
+          "Cache-Control": "public, max-age=60",
+        },
+      };
+    }
     const text = await upstream.text();
     const rewritten = rewriteHlsPlaylist(text, targetUrl, origin);
     return {
       status: 200,
       contentType: "application/vnd.apple.mpegurl; charset=utf-8",
-      body: rewritten,
+      bodyText: rewritten,
       headers: {
         "Cache-Control": "public, max-age=60",
       },
     };
   }
 
-  const buffer = await upstream.arrayBuffer();
-  const extraHeaders: Record<string, string> = {};
+  const contentType = inferSegmentContentType(targetUrl.pathname, rawType);
+  const extraHeaders: Record<string, string> = {
+    "Accept-Ranges": upstream.headers.get("accept-ranges") || "bytes",
+    "Cache-Control": "public, max-age=3600",
+  };
+  const contentLength = upstream.headers.get("content-length");
+  if (contentLength) extraHeaders["Content-Length"] = contentLength;
   const contentRange = upstream.headers.get("content-range");
   if (contentRange) extraHeaders["Content-Range"] = contentRange;
-  const acceptRanges = upstream.headers.get("accept-ranges");
-  if (acceptRanges) extraHeaders["Accept-Ranges"] = acceptRanges;
 
   return {
     status: upstream.status,
     contentType,
-    body: buffer,
+    bodyStream: method === "HEAD" ? null : upstream.body,
     headers: extraHeaders,
   };
 }
 
+function buildHlsProxyPath(target: URL, origin: string): string {
+  const lower = target.pathname.toLowerCase();
+  const encoded = encodeURIComponent(target.toString());
+  if (lower.endsWith(".m3u8")) return `${origin}/proxy/hls/playlist.m3u8?u=${encoded}`;
+  if (lower.endsWith(".vtt") || lower.endsWith(".srt")) {
+    return `${origin}/proxy/hls/sub.vtt?u=${encoded}`;
+  }
+  if (lower.endsWith(".ts")) return `${origin}/proxy/hls/segment.ts?u=${encoded}`;
+  return `${origin}/proxy/hls/segment.mp4?u=${encoded}`;
+}
+
 function rewriteHlsPlaylist(playlist: string, baseUrl: URL, origin: string): string {
   const toProxy = (ref: string): string => {
-    const abs = new URL(ref, baseUrl).toString();
-    return `${origin}/proxy/hls?u=${encodeURIComponent(abs)}`;
+    const abs = new URL(ref, baseUrl);
+    return buildHlsProxyPath(abs, origin);
   };
 
   return playlist
@@ -830,4 +980,119 @@ function rewriteHlsPlaylist(playlist: string, baseUrl: URL, origin: string): str
       return toProxy(trimmed);
     })
     .join("\n");
+}
+
+export async function proxyCinezoDashManifest(
+  targetUrl: URL,
+  origin: string,
+  method: "GET" | "HEAD" = "GET",
+): Promise<ProxyAssetResult> {
+  const upstream = await fetch(targetUrl.toString(), {
+    method,
+    headers: {
+      "User-Agent": USER_AGENT,
+      Referer: CINEZO_REFERER,
+      Origin: CINEZO_ORIGIN,
+    },
+    signal: AbortSignal.timeout(15000),
+  });
+
+  if (!upstream.ok) {
+    return {
+      status: upstream.status,
+      contentType: "text/plain; charset=utf-8",
+      bodyText: "DASH manifest unavailable",
+      headers: {},
+    };
+  }
+
+  if (method === "HEAD") {
+    return {
+      status: 200,
+      contentType: "application/dash+xml; charset=utf-8",
+      bodyText: "",
+      headers: { "Cache-Control": "public, max-age=60" },
+    };
+  }
+
+  const mpdXml = await upstream.text();
+  const rewritten = mpdXml.replace(/<BaseURL>([^<]+)<\/BaseURL>/g, (_m, rawBase: string) => {
+    const cleaned = rawBase.trim();
+    const encodedBase = encodeURIComponent(cleaned);
+    return `<BaseURL>${origin}/proxy/dash/seg/${encodedBase}/</BaseURL>`;
+  });
+
+  return {
+    status: 200,
+    contentType: "application/dash+xml; charset=utf-8",
+    bodyText: rewritten,
+    headers: {
+      "Cache-Control": "public, max-age=60",
+    },
+  };
+}
+
+export async function proxyCinezoDashSegment(
+  encodedBaseUrl: string,
+  segmentFile: string,
+  rangeHeader?: string,
+  method: "GET" | "HEAD" = "GET",
+): Promise<ProxyAssetResult | null> {
+  let baseParsed: URL | null = null;
+  try {
+    const decodedBase = decodeURIComponent(encodedBaseUrl);
+    baseParsed = isAllowedProxyUrl(decodedBase, "dash");
+  } catch {
+    return null;
+  }
+  if (!baseParsed || !baseParsed.pathname.startsWith("/seg/")) {
+    return null;
+  }
+
+  // Strictly validate relative segment filename (prevent path traversal or scheme injection)
+  const cleanFile = segmentFile.replace(/^\/+/, "");
+  if (!cleanFile || cleanFile.includes("..") || !/^[a-zA-Z0-9._/-]+$/.test(cleanFile)) {
+    return null;
+  }
+
+  const normalizedBase = baseParsed.toString().endsWith("/")
+    ? baseParsed.toString()
+    : `${baseParsed.toString()}/`;
+  const target = new URL(cleanFile, normalizedBase);
+  if (target.hostname !== "proxy.yenime.net") {
+    return null;
+  }
+
+  const upstreamHeaders: Record<string, string> = {
+    "User-Agent": USER_AGENT,
+    Referer: CINEZO_REFERER,
+    Origin: CINEZO_ORIGIN,
+  };
+  if (rangeHeader) {
+    upstreamHeaders.Range = rangeHeader;
+  }
+
+  const upstream = await fetch(target.toString(), {
+    method,
+    headers: upstreamHeaders,
+    signal: AbortSignal.timeout(15000),
+  });
+
+  const extraHeaders: Record<string, string> = {
+    "Accept-Ranges": upstream.headers.get("accept-ranges") || "bytes",
+    "Cache-Control": "public, max-age=3600",
+  };
+  const contentLength = upstream.headers.get("content-length");
+  if (contentLength) extraHeaders["Content-Length"] = contentLength;
+  const contentRange = upstream.headers.get("content-range");
+  if (contentRange) extraHeaders["Content-Range"] = contentRange;
+
+  return {
+    status: upstream.status,
+    contentType: cleanFile.endsWith(".m4s") || cleanFile.endsWith(".mp4")
+      ? "video/mp4"
+      : upstream.headers.get("content-type") || "application/octet-stream",
+    bodyStream: method === "HEAD" ? null : upstream.body,
+    headers: extraHeaders,
+  };
 }
