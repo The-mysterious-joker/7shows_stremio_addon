@@ -15,7 +15,7 @@ const ADDONS: AddonEntry[] = [
     id: "ultimate",
     name: "Ultimate Hub",
     subtitle:
-      "TMDB (30+ genres), AniList Anime, Hindi (AnimeSalt + Blakite), Sub/Dub (Gogoanime + Anikoto), and CineJoy + 7Shows.",
+      "TMDB (30+ genres + Netflix/HBO Max/Disney+/Prime/Apple TV+), AniList, AnimeSalt 1080p, Blakite, Gogoanime, Anikoto, 4KHDHub (4K Multi), KDramaSmaza (Hindi K-Dramas), CineJoy + 7Shows.",
     logoPath: "/ultimate/logo.svg",
     manifestPath: "/ultimate/manifest.json",
     accentButtonClass:

@@ -246,13 +246,30 @@ function rewriteUltimatePlaylist(
     .split(/\r?\n/)
     .map((line) => (line.startsWith("##EXT") ? line.slice(1) : line));
 
+  // Ensure at least one audio track has DEFAULT=YES (Ravok marks every track DEFAULT=NO,
+  // which causes some mobile HLS players like ExoPlayer/AVPlayer to fail or play silent).
+  const audioLines = lines.filter((l) => l.trim().startsWith("#EXT-X-MEDIA:") && l.includes("TYPE=AUDIO"));
+  const hasDefaultAudio = audioLines.some((l) => /DEFAULT=YES\b/i.test(l));
+  let defaultAudioTargetLine: string | null = null;
+  if (!hasDefaultAudio && audioLines.length > 0) {
+    defaultAudioTargetLine =
+      audioLines.find((l) => /LANGUAGE="(?:hin|hi)"|NAME="Hindi"/i.test(l)) ||
+      audioLines.find((l) => /LANGUAGE="(?:jpn|ja)"|NAME="Japanese"/i.test(l)) ||
+      audioLines.find((l) => /LANGUAGE="(?:eng|en)"|NAME="English"/i.test(l)) ||
+      audioLines[0];
+  }
+
   const out: string[] = [];
   let prevTag = "";
 
   for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
+    const lineToRewrite =
+      defaultAudioTargetLine && rawLine === defaultAudioTargetLine
+        ? rawLine.replace(/DEFAULT=NO\b/i, "DEFAULT=YES")
+        : rawLine;
+    const trimmed = lineToRewrite.trim();
     if (!trimmed) {
-      out.push(rawLine);
+      out.push(lineToRewrite);
       continue;
     }
 
@@ -272,7 +289,7 @@ function rewriteUltimatePlaylist(
       }
 
       if (trimmed.includes('URI="')) {
-        const rewritten = rawLine.replace(/URI="([^"]+)"/g, (_m, uri: string) => {
+        const rewritten = lineToRewrite.replace(/URI="([^"]+)"/g, (_m, uri: string) => {
           try {
             const abs = new URL(uri, playlistUrl).toString();
             const isKey = trimmed.startsWith("#EXT-X-KEY");
@@ -296,7 +313,7 @@ function rewriteUltimatePlaylist(
         });
         out.push(rewritten);
       } else {
-        out.push(rawLine);
+        out.push(lineToRewrite);
       }
       prevTag = trimmed;
       continue;
@@ -310,7 +327,7 @@ function rewriteUltimatePlaylist(
           : guessSegmentKind(abs);
       out.push(buildUltimateProxyUrl(abs, referer, origin, kind));
     } catch {
-      out.push(rawLine);
+      out.push(lineToRewrite);
     }
     prevTag = "";
   }
@@ -600,6 +617,8 @@ interface ExtractedEmbed {
   referer: string;
   subtitles: StremioSubtitle[];
   audioTag: "SUB" | "DUB" | "MULTI";
+  maxQuality?: string;
+  languages?: string[];
 }
 
 async function extractMegaPlayOrVidTube(
@@ -686,7 +705,7 @@ async function extractRavok(embedUrl: string): Promise<ExtractedEmbed | null> {
         Referer: embedUrl,
       },
       body: `hash=${encodeURIComponent(hash)}&r=${encodeURIComponent(`${ANIMESALT_BASE}/`)}`,
-      signal: AbortSignal.timeout(5500),
+      signal: AbortSignal.timeout(6500),
     });
     if (!res.ok) return null;
 
@@ -698,11 +717,52 @@ async function extractRavok(embedUrl: string): Promise<ExtractedEmbed | null> {
     const m3u8Url = json.videoSource || json.securedLink;
     if (!m3u8Url) return null;
 
+    // Probe master.m3u8 to confirm it is live and detect exact max resolution + audio languages
+    let maxQuality = "1080p";
+    const languages: string[] = [];
+    try {
+      const probe = await fetch(m3u8Url, {
+        headers: {
+          "User-Agent": USER_AGENT,
+          Referer: `${RAVOK_BASE}/`,
+          Origin: RAVOK_BASE,
+        },
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!probe.ok) return null;
+      const body = await probe.text();
+      if (!body.trimStart().startsWith("#EXTM3U")) return null;
+
+      let bestHeight = 0;
+      for (const m of body.matchAll(/RESOLUTION=\d+x(\d+)/gi)) {
+        const h = Number.parseInt(m[1], 10);
+        if (Number.isFinite(h) && h > bestHeight) bestHeight = h;
+      }
+      if (bestHeight >= 2000) maxQuality = "2160p";
+      else if (bestHeight >= 1000) maxQuality = "1080p";
+      else if (bestHeight >= 700) maxQuality = "720p";
+      else if (bestHeight >= 450) maxQuality = "480p";
+      else if (bestHeight > 0) maxQuality = `${bestHeight}p`;
+
+      const seenLang = new Set<string>();
+      for (const m of body.matchAll(/#EXT-X-MEDIA:[^\n]*TYPE=AUDIO[^\n]*NAME="([^"]+)"/gi)) {
+        const label = m[1].trim();
+        if (label && !seenLang.has(label.toLowerCase())) {
+          seenLang.add(label.toLowerCase());
+          languages.push(label);
+        }
+      }
+    } catch {
+      // Keep default label if quick probe times out; actual proxy will retry
+    }
+
     return {
       m3u8Url,
       referer: `${RAVOK_BASE}/`,
       subtitles: [],
       audioTag: "MULTI",
+      maxQuality,
+      languages,
     };
   } catch {
     return null;
@@ -823,7 +883,7 @@ export async function scrapeAnimeSaltStreams(options: {
       }
     }
 
-    const pageRes = await fetchText(playerPageUrl, { Referer: bestTargetUrl }, 5000);
+    const pageRes = await fetchText(playerPageUrl, { Referer: bestTargetUrl }, 6500);
     if (!pageRes || pageRes.status !== 200) return [];
 
     const iframeUrls = new Set<string>();
@@ -836,22 +896,27 @@ export async function scrapeAnimeSaltStreams(options: {
 
     const resolved = await Promise.all(
       [...iframeUrls].slice(0, 6).map(async (embedUrl): Promise<StremioStream | null> => {
-        if (embedUrl.includes("ravok.buzz/video/")) {
+        if (/ravok\.(?:buzz|top|cc|site)\/video\//i.test(embedUrl)) {
           const ex = await extractRavok(embedUrl);
           if (!ex) return null;
+          const q = ex.maxQuality || "1080p";
+          const langLabel =
+            ex.languages && ex.languages.length > 0
+              ? ex.languages.join(" / ")
+              : "Hindi / Tamil / Telugu / Eng / Jpn";
           return {
-            name: "AnimeSalt\nHindi · Multi",
-            title: "AnimeSalt · Multi-Audio (Hindi / Tamil / Telugu / Eng / Jpn)",
+            name: `AnimeSalt\n${q} Multi-Audio`,
+            title: `AnimeSalt · ${q} HLS Multi-Audio (${langLabel})`,
             url: buildUltimateProxyUrl(ex.m3u8Url, ex.referer, origin, "master"),
-            behaviorHints: { notWebReady: false, bingeGroup: "animesalt-multi" },
+            behaviorHints: { notWebReady: false, bingeGroup: `animesalt-${q.toLowerCase()}-multi` },
           } satisfies StremioStream;
         }
         if (embedUrl.includes("megaplay.buzz") || embedUrl.includes("vidtube.site")) {
           const ex = await extractMegaPlayOrVidTube(embedUrl, playerPageUrl);
           if (!ex) return null;
           return {
-            name: `AnimeSalt\n${ex.audioTag} HLS`,
-            title: `AnimeSalt · MegaPlay (${ex.audioTag})`,
+            name: `AnimeSalt\n1080p ${ex.audioTag} HLS`,
+            title: `AnimeSalt · MegaPlay (${ex.audioTag} · 1080p HLS)`,
             url: buildUltimateProxyUrl(ex.m3u8Url, ex.referer, origin, "master"),
             subtitles: finalizeProxySubtitles(ex.subtitles, ex.referer, origin),
             behaviorHints: { notWebReady: false, bingeGroup: `animesalt-${ex.audioTag.toLowerCase()}` },
@@ -1337,10 +1402,10 @@ export async function fetchAllAnimeStreams(options: {
   origin: string;
 }): Promise<StremioStream[]> {
   const results = await Promise.allSettled([
-    withDeadline(scrapeAnimeSaltStreams(options), 8500, []),
-    withDeadline(scrapeBlakiteStreams(options), 8500, []),
-    withDeadline(scrapeGogoanimeStreams(options), 8500, []),
-    withDeadline(scrapeAnikotoStreams(options), 8500, []),
+    withDeadline(scrapeAnimeSaltStreams(options), 11500, []),
+    withDeadline(scrapeBlakiteStreams(options), 9500, []),
+    withDeadline(scrapeGogoanimeStreams(options), 9000, []),
+    withDeadline(scrapeAnikotoStreams(options), 9000, []),
   ]);
 
   const streams: StremioStream[] = [];

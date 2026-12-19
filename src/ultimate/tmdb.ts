@@ -220,6 +220,39 @@ export async function fetchUltimateTmdbCatalog(options: {
       case "ultimate-tmdb-on-air-series":
         path = `/tv/on_the_air?page=${page}`;
         break;
+      case "ultimate-tmdb-kdramas":
+        path = `/discover/tv?with_original_language=ko&with_genres=18&without_genres=16,10764,10767&vote_count.gte=50&sort_by=popularity.desc&page=${page}&include_adult=false`;
+        break;
+      case "ultimate-tmdb-netflix-movies":
+        path = `/discover/movie?with_watch_providers=8&watch_region=US&sort_by=popularity.desc&page=${page}&include_adult=false`;
+        break;
+      case "ultimate-tmdb-netflix-series":
+        path = `/discover/tv?with_watch_providers=8&watch_region=US&sort_by=popularity.desc&page=${page}&include_adult=false`;
+        break;
+      case "ultimate-tmdb-hbo-movies":
+        path = `/discover/movie?with_watch_providers=1899|384&watch_region=US&sort_by=popularity.desc&page=${page}&include_adult=false`;
+        break;
+      case "ultimate-tmdb-hbo-series":
+        path = `/discover/tv?with_watch_providers=1899|384&watch_region=US&sort_by=popularity.desc&page=${page}&include_adult=false`;
+        break;
+      case "ultimate-tmdb-disney-movies":
+        path = `/discover/movie?with_watch_providers=337&watch_region=US&sort_by=popularity.desc&page=${page}&include_adult=false`;
+        break;
+      case "ultimate-tmdb-disney-series":
+        path = `/discover/tv?with_watch_providers=337&watch_region=US&sort_by=popularity.desc&page=${page}&include_adult=false`;
+        break;
+      case "ultimate-tmdb-prime-movies":
+        path = `/discover/movie?with_watch_providers=9&watch_region=US&sort_by=popularity.desc&page=${page}&include_adult=false`;
+        break;
+      case "ultimate-tmdb-prime-series":
+        path = `/discover/tv?with_watch_providers=9&watch_region=US&sort_by=popularity.desc&page=${page}&include_adult=false`;
+        break;
+      case "ultimate-tmdb-apple-movies":
+        path = `/discover/movie?with_watch_providers=350&watch_region=US&sort_by=popularity.desc&page=${page}&include_adult=false`;
+        break;
+      case "ultimate-tmdb-apple-series":
+        path = `/discover/tv?with_watch_providers=350&watch_region=US&sort_by=popularity.desc&page=${page}&include_adult=false`;
+        break;
       case "ultimate-tmdb-trending-series":
         path = `/trending/tv/week?page=${page}`;
         break;
@@ -374,7 +407,9 @@ export interface UltimateTmdbContext {
   title: string;
   originalTitle?: string;
   year?: string;
+  originalLanguage?: string;
   isAnime: boolean;
+  isKDrama: boolean;
   season: number;
   episode: number;
 }
@@ -407,6 +442,11 @@ export async function resolveUltimateTmdbContext(
   const isAnime =
     type === "anime" ||
     (hasAnimation && (origLang === "ja" || origLang === "zh" || origLang === "ko"));
+  const originCountries = (detail.origin_country || []).map((c) => c.toUpperCase());
+  const isKDrama =
+    parsed.mediaKind === "tv" &&
+    !isAnime &&
+    (origLang === "ko" || originCountries.includes("KR"));
 
   const dateStr = parsed.mediaKind === "movie" ? detail.release_date : detail.first_air_date;
   return {
@@ -415,7 +455,9 @@ export async function resolveUltimateTmdbContext(
     title: detail.title || detail.name || detail.original_title || detail.original_name || "Untitled",
     originalTitle: detail.original_title || detail.original_name,
     year: dateStr ? dateStr.slice(0, 4) : undefined,
+    originalLanguage: origLang || undefined,
     isAnime,
+    isKDrama,
     season: parsed.season ?? 1,
     episode: parsed.episode ?? 1,
   };

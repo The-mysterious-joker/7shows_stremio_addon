@@ -20,6 +20,10 @@ import {
   type UltimateProxyAssetResult,
 } from "./animeScrapers.ts";
 import {
+  fetch4kHdHubWithDeadline,
+  fetchKDramaSmazaWithDeadline,
+} from "./extraScrapers.ts";
+import {
   ULTIMATE_ANIME_GENRES,
   ULTIMATE_MOVIE_GENRES,
   ULTIMATE_SERIES_GENRES,
@@ -47,7 +51,7 @@ export function buildUltimateManifest(origin: string): StremioManifest {
     version: "1.0.0",
     name: "Ultimate Hub (TMDB + AniList)",
     description:
-      "All-in-one TMDB (30+ genres), AniList Anime (35 genres), Hindi Anime (AnimeSalt + Blakite), Sub/Dub Anime (Gogoanime + Anikoto), and CineJoy + 7Shows fast movie/series servers.",
+      "All-in-one TMDB (30+ genres + Netflix/HBO Max/Disney+/Prime/Apple TV+), AniList Anime (35 genres), Hindi Anime (AnimeSalt 1080p + Blakite), Sub/Dub Anime (Gogoanime + Anikoto), 4KHDHub (4K Multi-Lang), KDramaSmaza (Hindi K-Dramas), and CineJoy + 7Shows.",
     logo: `${origin}/ultimate/logo.svg`,
     resources: [
       "catalog",
@@ -113,6 +117,74 @@ export function buildUltimateManifest(origin: string): StremioManifest {
         type: "series",
         id: "ultimate-tmdb-on-air-series",
         name: "TMDB On The Air",
+        extra: buildExtras(ULTIMATE_SERIES_GENRES, false),
+      },
+      // K-Dramas (Hindi & Multi-Lang via KDramaSmaza + 4KHDHub)
+      {
+        type: "series",
+        id: "ultimate-tmdb-kdramas",
+        name: "K-Dramas (Hindi / Multi)",
+        extra: [{ name: "skip", isRequired: false }],
+      },
+      // Streaming Platform Catalogs
+      {
+        type: "movie",
+        id: "ultimate-tmdb-netflix-movies",
+        name: "Netflix Movies",
+        extra: buildExtras(ULTIMATE_MOVIE_GENRES, false),
+      },
+      {
+        type: "series",
+        id: "ultimate-tmdb-netflix-series",
+        name: "Netflix Series",
+        extra: buildExtras(ULTIMATE_SERIES_GENRES, false),
+      },
+      {
+        type: "movie",
+        id: "ultimate-tmdb-hbo-movies",
+        name: "HBO Max Movies",
+        extra: buildExtras(ULTIMATE_MOVIE_GENRES, false),
+      },
+      {
+        type: "series",
+        id: "ultimate-tmdb-hbo-series",
+        name: "HBO Max Series",
+        extra: buildExtras(ULTIMATE_SERIES_GENRES, false),
+      },
+      {
+        type: "movie",
+        id: "ultimate-tmdb-disney-movies",
+        name: "Disney+ Movies",
+        extra: buildExtras(ULTIMATE_MOVIE_GENRES, false),
+      },
+      {
+        type: "series",
+        id: "ultimate-tmdb-disney-series",
+        name: "Disney+ Series",
+        extra: buildExtras(ULTIMATE_SERIES_GENRES, false),
+      },
+      {
+        type: "movie",
+        id: "ultimate-tmdb-prime-movies",
+        name: "Prime Video Movies",
+        extra: buildExtras(ULTIMATE_MOVIE_GENRES, false),
+      },
+      {
+        type: "series",
+        id: "ultimate-tmdb-prime-series",
+        name: "Prime Video Series",
+        extra: buildExtras(ULTIMATE_SERIES_GENRES, false),
+      },
+      {
+        type: "movie",
+        id: "ultimate-tmdb-apple-movies",
+        name: "Apple TV+ Movies",
+        extra: buildExtras(ULTIMATE_MOVIE_GENRES, false),
+      },
+      {
+        type: "series",
+        id: "ultimate-tmdb-apple-series",
+        name: "Apple TV+ Series",
         extra: buildExtras(ULTIMATE_SERIES_GENRES, false),
       },
       // AniList + Blakite Anime (35 genres)
@@ -367,31 +439,56 @@ export function createUltimateRouter() {
 
     const origin = getRequestOrigin(req);
 
-    // Case 1: AniList ID (anilist:<id>[:ep]) -> All 4 Anime Servers (AnimeSalt + Blakite + Gogoanime + Anikoto)
+    // Case 1: AniList ID (anilist:<id>[:ep]) -> AnimeSalt + Blakite + Gogoanime + Anikoto + 4KHDHub
     if (extractAniListNumericId(rawId)) {
       const target = await resolveAniListStreamTarget(rawId);
       if (!target) {
         res.status(200).json({ streams: [] });
         return;
       }
-      const animeStreams = await fetchAllAnimeStreams({
-        titles: target.titles,
-        baseTitles: target.baseTitles,
-        tmdbIdHint: target.tmdbIdHint,
-        isMovie: target.isMovie,
-        season: target.season,
-        episode: target.episode,
-        origin,
-      });
+      const [animeRes, hdhubRes] = await Promise.allSettled([
+        fetchAllAnimeStreams({
+          titles: target.titles,
+          baseTitles: target.baseTitles,
+          tmdbIdHint: target.tmdbIdHint,
+          isMovie: target.isMovie,
+          season: target.season,
+          episode: target.episode,
+          origin,
+        }),
+        fetch4kHdHubWithDeadline({
+          titles: [...new Set([...target.baseTitles, ...target.titles])],
+          isMovie: target.isMovie,
+          season: target.season,
+          episode: target.episode,
+        }),
+      ]);
+      const combined: StremioStream[] = [];
+      const seenUrls = new Set<string>();
+      for (const r of [animeRes, hdhubRes]) {
+        if (r.status !== "fulfilled") continue;
+        for (const st of r.value) {
+          if (!st.url || seenUrls.has(st.url)) continue;
+          seenUrls.add(st.url);
+          combined.push(st);
+        }
+      }
       res.setHeader("Cache-Control", "public, max-age=120");
-      res.json({ streams: animeStreams });
+      res.json({ streams: combined });
       return;
     }
 
-    // Case 2: TMDB / IMDb / CineJoy / 7Shows ID -> CineJoy + 7Shows fast servers + Anime servers if Animation/Anime
+    // Case 2: TMDB / IMDb / CineJoy / 7Shows ID
+    // - 4KHDHub (4K/1080p Multi-Lang for Movies, Series & Anime)
+    // - KDramaSmaza (Hindi/Multi-Lang for K-Dramas only)
+    // - CineJoy + 7Shows fast movie/series servers
+    // - AnimeSalt + Blakite + Gogoanime + Anikoto (when Anime)
     const ctx = await resolveUltimateTmdbContext(type, rawId);
     const legacyType: "movie" | "series" =
       ctx?.mediaKind === "movie" || type === "movie" ? "movie" : "series";
+    const ctxTitles = ctx
+      ? [...new Set([ctx.title, ...(ctx.originalTitle ? [ctx.originalTitle] : [])])]
+      : [];
 
     const cinejoyPromise = fetchCinejoyStreams(
       legacyType,
@@ -404,10 +501,30 @@ export function createUltimateRouter() {
       origin,
     );
 
+    const hdhubPromise = ctx
+      ? fetch4kHdHubWithDeadline({
+          titles: ctxTitles,
+          year: ctx.year,
+          isMovie: ctx.mediaKind === "movie",
+          season: ctx.season,
+          episode: ctx.episode,
+        })
+      : Promise.resolve([] as StremioStream[]);
+
+    const kdramaPromise =
+      ctx && ctx.isKDrama
+        ? fetchKDramaSmazaWithDeadline({
+            titles: ctxTitles,
+            year: ctx.year,
+            season: ctx.season,
+            episode: ctx.episode,
+          })
+        : Promise.resolve([] as StremioStream[]);
+
     const animePromise =
       ctx && (ctx.isAnime || type === "anime")
         ? fetchAllAnimeStreams({
-            titles: [ctx.title, ...(ctx.originalTitle ? [ctx.originalTitle] : [])],
+            titles: ctxTitles,
             baseTitles: [
               inferSeasonFromAnimeTitle(ctx.title).base,
               ...(ctx.originalTitle ? [inferSeasonFromAnimeTitle(ctx.originalTitle).base] : []),
@@ -420,10 +537,12 @@ export function createUltimateRouter() {
           })
         : Promise.resolve([] as StremioStream[]);
 
-    const [cjRes, ssRes, anRes] = await Promise.allSettled([
+    const [anRes, kdRes, hhRes, cjRes, ssRes] = await Promise.allSettled([
+      animePromise,
+      kdramaPromise,
+      hdhubPromise,
       cinejoyPromise,
       sevenShowsPromise,
-      animePromise,
     ]);
 
     const combined: StremioStream[] = [];
@@ -439,6 +558,8 @@ export function createUltimateRouter() {
     };
 
     if (anRes.status === "fulfilled") pushPlayable(anRes.value);
+    if (kdRes.status === "fulfilled") pushPlayable(kdRes.value);
+    if (hhRes.status === "fulfilled") pushPlayable(hhRes.value);
     if (cjRes.status === "fulfilled") pushPlayable(cjRes.value);
     if (ssRes.status === "fulfilled") pushPlayable(ssRes.value);
 
