@@ -5,6 +5,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { createStremioRouter } from "./src/addon/stremio.ts";
 import { createCinejoyRouter } from "./src/cinejoy/stremio.ts";
+import { createUltimateRouter } from "./src/ultimate/stremio.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -26,11 +27,14 @@ export async function createApp() {
   app.get("/api/health", (_req, res) => {
     res.json({
       ok: true,
-      service: "cinejoy-and-7shows-stremio-addons",
-      addons: ["cinejoy", "7shows"],
+      service: "ultimate-cinejoy-and-7shows-stremio-addons",
+      addons: ["ultimate", "cinejoy", "7shows"],
       timestamp: new Date().toISOString(),
     });
   });
+
+  // Mount Ultimate Hub Stremio addon (/ultimate/manifest.json, /ultimate/catalog/..., /ultimate/meta/..., /ultimate/stream/...)
+  app.use("/ultimate", createUltimateRouter());
 
   // Mount CineJoy Stremio addon (/cinejoy/manifest.json, /cinejoy/catalog/..., /cinejoy/meta/..., /cinejoy/stream/...)
   app.use("/cinejoy", createCinejoyRouter());
@@ -49,6 +53,10 @@ export async function createApp() {
       "/cinejoy/meta",
       "/cinejoy/stream",
       "/cinejoy/proxy",
+      "/ultimate/catalog",
+      "/ultimate/meta",
+      "/ultimate/stream",
+      "/ultimate/proxy",
     ],
     (_req, res) => {
       res.setHeader("Access-Control-Allow-Origin", "*");

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Check, Copy, ExternalLink } from "lucide-react";
 
 interface AddonEntry {
-  id: "cinejoy" | "7shows";
+  id: "ultimate" | "cinejoy" | "7shows";
   name: string;
   subtitle: string;
   logoPath: string;
@@ -11,6 +11,16 @@ interface AddonEntry {
 }
 
 const ADDONS: AddonEntry[] = [
+  {
+    id: "ultimate",
+    name: "Ultimate Hub",
+    subtitle:
+      "TMDB (30+ genres), AniList Anime, Hindi (AnimeSalt + Blakite), Sub/Dub (Gogoanime + Anikoto), and CineJoy + 7Shows.",
+    logoPath: "/ultimate/logo.svg",
+    manifestPath: "/ultimate/manifest.json",
+    accentButtonClass:
+      "bg-sky-400 text-slate-950 hover:bg-sky-300 focus-visible:ring-sky-300",
+  },
   {
     id: "cinejoy",
     name: "CineJoy",
@@ -34,21 +44,26 @@ const ADDONS: AddonEntry[] = [
 export default function App() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const { origin, hostPath, isCinejoyOnly } = useMemo(() => {
+  const { origin, hostPath, routeFilter } = useMemo(() => {
     const rawOrigin =
       typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
     const normalized = rawOrigin.replace(/\/+$/, "");
     const pathname =
       typeof window !== "undefined" ? window.location.pathname.toLowerCase() : "/";
+    const filter = pathname.startsWith("/ultimate")
+      ? "ultimate"
+      : pathname.startsWith("/cinejoy")
+        ? "cinejoy"
+        : null;
     return {
       origin: normalized,
       hostPath: normalized.replace(/^https?:\/\//, ""),
-      isCinejoyOnly: pathname.startsWith("/cinejoy"),
+      routeFilter: filter,
     };
   }, []);
 
-  const visibleAddons = isCinejoyOnly
-    ? ADDONS.filter((a) => a.id === "cinejoy")
+  const visibleAddons = routeFilter
+    ? ADDONS.filter((a) => a.id === routeFilter)
     : ADDONS;
 
   const handleCopy = async (id: string, manifestUrl: string) => {
@@ -90,7 +105,9 @@ export default function App() {
     <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center px-6 py-12">
       <div
         className={`w-full ${
-          visibleAddons.length === 1 ? "max-w-md" : "max-w-3xl grid gap-6 md:grid-cols-2"
+          visibleAddons.length === 1
+            ? "max-w-md"
+            : "max-w-5xl grid gap-6 md:grid-cols-3"
         }`}
       >
         {visibleAddons.map((addon) => {
@@ -112,7 +129,7 @@ export default function App() {
                   className="mx-auto mb-5 h-16 w-16 rounded-2xl"
                 />
 
-                <h1 className="text-3xl font-bold tracking-tight text-white">
+                <h1 className="text-2xl font-bold tracking-tight text-white">
                   {addon.name}
                 </h1>
                 <p className="mt-2 text-sm text-slate-400">{addon.subtitle}</p>

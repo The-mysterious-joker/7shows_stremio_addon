@@ -1,4 +1,4 @@
-export type MediaType = "movie" | "series";
+export type MediaType = "movie" | "series" | "anime";
 
 export interface StremioExtraProp {
   name: string;

@@ -4,6 +4,8 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "rewrites": [
+    { "source": "/ultimate", "destination": "/api/index.ts" },
+    { "source": "/ultimate/(.*)", "destination": "/api/index.ts" },
     { "source": "/cinejoy", "destination": "/api/index.ts" },
     { "source": "/cinejoy/(.*)", "destination": "/api/index.ts" },
     { "source": "/manifest.json", "destination": "/api/index.ts" },
